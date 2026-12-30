@@ -115,7 +115,7 @@
 
 1. **Windows x64**：在 `windows-latest` 上生成 `.msi` 与 NSIS `.exe`。
 2. **Linux x64**：在 `ubuntu-22.04` 上生成 `.deb`、`.rpm` 与 `.AppImage`。
-3. **macOS Universal**：在 `macos-14` 上同时编译 Apple Silicon 与 Intel 架构并合并为通用二进制，生成 `.dmg`。
+3. **macOS Universal**：在 `macos-15` 上同时编译 Apple Silicon 与 Intel 架构并合并为通用二进制，生成 `.dmg`。
 4. **ARM64（公开仓库）**：在 `windows-11-arm` 生成 Windows ARM64 安装包，在 `ubuntu-24.04-arm` 生成 Linux ARM64 `.deb` / `.rpm`；属于可选任务，失败不会阻塞主版本发布。
 5. **发布 Release**：汇总全部平台产物与 `THIRD_PARTY_NOTICES.md`，生成 `SHA256SUMS.txt`，自动创建 GitHub Release。
 
