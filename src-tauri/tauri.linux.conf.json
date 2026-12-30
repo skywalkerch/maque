@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "maque",
+  "bundle": {
+    "linux": {
+      "deb": {
+        "desktopTemplate": "linux/maque.desktop"
+      },
+      "rpm": {
+        "desktopTemplate": "linux/maque.desktop"
+      }
+    }
+  }
+}

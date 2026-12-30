@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="麻雀图标">
+  <defs>
+    <linearGradient id="bg" x1="80" y1="44" x2="444" y2="474" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#25D98F"/>
+      <stop offset="0.55" stop-color="#00B96B"/>
+      <stop offset="1" stop-color="#008F58"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(150 106) rotate(49) scale(320)">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="belly" x1="242" y1="150" x2="356" y2="446" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFEF9"/>
+      <stop offset="1" stop-color="#FFEBC9"/>
+    </linearGradient>
+    <linearGradient id="tail" x1="56" y1="326" x2="206" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE8B6"/>
+      <stop offset="1" stop-color="#FFC466"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="208" y1="300" x2="360" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFD57F"/>
+      <stop offset="1" stop-color="#FFA63C"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="116" fill="url(#glow)"/>
+
+  <ellipse cx="280" cy="436" rx="146" ry="24" fill="#00633D" opacity="0.20"/>
+
+  <path d="M182 334 C130 327 82 339 42 362 C32 367 33 380 45 383 C96 397 153 385 201 358 Z" fill="url(#tail)"/>
+  <path d="M189 356 C143 360 100 380 68 407 C60 414 64 425 75 425 C126 422 174 399 210 371 Z" fill="#FFE1A2" opacity="0.94"/>
+
+  <path d="M146 346 C144 276 190 202 270 164 C316 142 374 136 414 165 C452 193 465 244 450 291 C435 339 410 379 365 408 C311 443 230 445 181 408 C158 391 147 369 146 346 Z" fill="url(#belly)"/>
+
+  <ellipse cx="340" cy="268" rx="25" ry="16" transform="rotate(-12 340 268)" fill="#FFAE55" opacity="0.84"/>
+
+  <path d="M192 378 C207 346 232 320 266 304 C302 287 343 291 365 316 C381 336 371 367 344 384 C300 410 234 411 192 378 Z" fill="url(#wing)"/>
+  <path d="M228 362 C260 346 298 342 334 350" fill="none" stroke="#FFF4D8" stroke-width="8" stroke-linecap="round" opacity="0.88"/>
+  <path d="M240 386 C268 374 299 371 326 375" fill="none" stroke="#FFF4D8" stroke-width="7" stroke-linecap="round" opacity="0.68"/>
+
+  <path d="M444 234 C470 238 490 249 497 259 C479 272 459 277 438 272 C444 260 446 247 444 234 Z" fill="#FFB13C"/>
+  <path d="M444 258 C463 261 482 261 497 259 C479 272 459 277 438 272 Z" fill="#F09228" opacity="0.78"/>
+
+  <circle cx="392" cy="212" r="15" fill="#173A2C"/>
+  <circle cx="397" cy="207" r="5" fill="#FFFFFF"/>
+
+  <path d="M216 398 C246 421 290 430 334 419" fill="none" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" opacity="0.32"/>
+</svg>
