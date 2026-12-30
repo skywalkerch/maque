@@ -207,6 +207,14 @@ jobs:
           find release-assets -mindepth 2 -type f -exec mv -t release-assets -- {} +
           find release-assets -mindepth 1 -type d -empty -delete
           cd release-assets
+          for file in *; do
+            [ -f "$file" ] || continue
+            clean=$(printf '%s' "$file" | LC_ALL=C sed 's/[^A-Za-z0-9._-]//g')
+            if [ "$file" != "$clean" ]; then
+              clean=$(printf '%s' "$clean" | sed 's/^_*//')
+              mv -- "$file" "maque-${clean}"
+            fi
+          done
           for ext in msi exe dmg deb rpm AppImage; do
             if ! find . -maxdepth 1 -type f -name "*.$ext" -print -quit | grep -q .; then
               echo "Missing .$ext installer in release assets"
