@@ -132,6 +132,8 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
+正式版本发布必须以版本标签为准：每次发布都必须打标签并推送，未打标签不会创建 GitHub Release。
+
 也可以在 GitHub Actions 页面手动运行 `workflow_dispatch`：只构建并上传工作流产物（Artifacts），不会创建 Release。
 
 > Linux 下为满足 Debian / RPM 包名规范，`src-tauri/tauri.linux.conf.json` 会把包名覆盖为 `maque`，并通过 `src-tauri/linux/maque.desktop` 保留中文桌面显示名。

@@ -198,7 +198,21 @@ jobs:
       - name: Prepare release assets
         run: |
           cp THIRD_PARTY_NOTICES.md release-assets/
+          find release-assets -mindepth 2 -type f -printf '%f\n' | sort | uniq -d > /tmp/duplicate-assets.txt
+          if [ -s /tmp/duplicate-assets.txt ]; then
+            echo "Duplicate artifact filenames detected:"
+            cat /tmp/duplicate-assets.txt
+            exit 1
+          fi
+          find release-assets -mindepth 2 -type f -exec mv -t release-assets -- {} +
+          find release-assets -mindepth 1 -type d -empty -delete
           cd release-assets
+          for ext in msi exe dmg deb rpm AppImage; do
+            if ! find . -maxdepth 1 -type f -name "*.$ext" -print -quit | grep -q .; then
+              echo "Missing .$ext installer in release assets"
+              exit 1
+            fi
+          done
           find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
