@@ -507,3 +507,7 @@
 - 2026-12-30：首次在 GitHub Actions 验证发布工作流时，`macos-14` runner 标签已下线，macOS 任务立即报错 `The configuration 'macos-14-arm64-us-default' is not supported`；同时对照 Tauri 官方 Linux 前置依赖发现工作流缺少 `libxdo-dev` 与 `libssl-dev`。
   - 纠偏：将 `.github/workflows/release.yml` 的 macOS runner 改为 `macos-15`，同步更新 `README.md`，并为 Ubuntu x64 / ARM64 安装步骤补齐 `libxdo-dev`、`libssl-dev`。重新手动触发 `workflow_dispatch` 后，Windows x64 / ARM64、Linux x64 / ARM64、macOS Universal 五个构建任务全部成功，Artifacts 产出 Windows `.msi` 与 NSIS setup `.exe`、macOS `.dmg`、Linux `.deb` / `.rpm` / `.AppImage` 安装包。
   - 防复发规则：GitHub runner 镜像标签会随平台下线而失效，发布工作流必须在真实 GitHub Actions 上跑通后再视为可用；Linux 构建依赖不得依赖 runner 预装环境，应按 Tauri 官方 prerequisites 显式安装并分别在本地与云端验证安装包产物。
+
+- 2026-12-30：用户明确要求，后续每个版本发布都必须打版本标签。首版 `v0.1.0` 首次发布时还暴露出两个发布缺陷：多路径 Artifact 解压后保留 `msi` / `nsis` / `deb` 等子目录，发布脚本只扫描顶层导致 Release 仅收进 `.dmg`；GitHub Release 会剥离下载文件名中的非 ASCII 字符，导致中文文件名与 `SHA256SUMS.txt` 不一致。
+  - 纠偏：在 `.github/workflows/release.yml` 的发布汇总阶段递归拍平 Artifact 并检测重名，将非 ASCII 文件名统一规范化为 `maque-...`，校验 `.msi` / `.exe` / `.dmg` / `.deb` / `.rpm` / `.AppImage` 全部存在后再生成 `SHA256SUMS.txt`；同步在 `README.md` 写明正式发布必须打标签。重新推送 `v0.1.0` 标签后，Release 共 12 个资产，并实际下载 Windows 安装器验证校验和匹配。
+  - 防复发规则：正式版本发布一律先打并推送 `v*` 标签，不得只靠 `workflow_dispatch` 代替发布；Release 汇总必须递归收集 Artifact、校验全部安装包类型、将文件名规范化为 ASCII 后再计算校验和，并在发布后核对 Release 资产数量与下载校验结果。
