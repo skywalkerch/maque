@@ -503,3 +503,7 @@
 - 2026-12-30：首次实际构建 Windows 安装包时，NSIS `.exe` 成功，但 MSI 因中文产品名“麻雀文档”与 WiX 默认 `en-US` / 代码页 `1252` 冲突而失败（`LGHT0311`）。
   - 纠偏：在 `src-tauri/tauri.conf.json` 的 `bundle.windows.wix` 中将 `language` 设为 `zh-CN`，让 Tauri 生成语言 ID `2052`、代码页 `936` 的 WiX 本地化配置；重新执行 `bun run tauri build --bundles msi` 成功产出 `麻雀文档_0.1.0_x64_zh-CN.msi`。
   - 防复发规则：中文 `productName` 的 Windows MSI 必须显式配置支持中文的 WiX language/codepage，并在发布前分别验证 NSIS 与 MSI，不能只验证免安装可执行文件或单一安装器。
+
+- 2026-12-30：首次在 GitHub Actions 验证发布工作流时，`macos-14` runner 标签已下线，macOS 任务立即报错 `The configuration 'macos-14-arm64-us-default' is not supported`；同时对照 Tauri 官方 Linux 前置依赖发现工作流缺少 `libxdo-dev` 与 `libssl-dev`。
+  - 纠偏：将 `.github/workflows/release.yml` 的 macOS runner 改为 `macos-15`，同步更新 `README.md`，并为 Ubuntu x64 / ARM64 安装步骤补齐 `libxdo-dev`、`libssl-dev`。重新手动触发 `workflow_dispatch` 后，Windows x64 / ARM64、Linux x64 / ARM64、macOS Universal 五个构建任务全部成功，Artifacts 产出 Windows `.msi` 与 NSIS setup `.exe`、macOS `.dmg`、Linux `.deb` / `.rpm` / `.AppImage` 安装包。
+  - 防复发规则：GitHub runner 镜像标签会随平台下线而失效，发布工作流必须在真实 GitHub Actions 上跑通后再视为可用；Linux 构建依赖不得依赖 runner 预装环境，应按 Tauri 官方 prerequisites 显式安装并分别在本地与云端验证安装包产物。
