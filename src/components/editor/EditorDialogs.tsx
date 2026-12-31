@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ExternalLink, Globe2, Link2, Unlink } from "lucide-react";
+import { ExternalLink, Globe2, Link2, Unlink } from "../ui/icons";
 import { Modal } from "../ui/Modal";
 import { getEmbedDomain, resolveEmbed } from "../../editor/embed";
 import { isSafeHttpUrl, normalizeUrl } from "../../lib/utils";

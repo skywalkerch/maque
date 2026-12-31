@@ -23,28 +23,50 @@ import {
 } from "@tiptap/extension-table";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
+import FontSize from "@tiptap/extension-text-style/font-size";
 import Color from "@tiptap/extension-color";
 import Highlight from "@tiptap/extension-highlight";
 import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
 import CharacterCount from "@tiptap/extension-character-count";
 import {
+  CalendarBlock,
   Callout,
+  CheckinBlock,
+  Column,
+  ColumnsBlock,
   DatabaseBlock,
+  DateInline,
+  DetailsBlock,
   DiagramBlock,
   DocReference,
   DrawingBlock,
   EmbedBlock,
+  EncryptedBlock,
+  FileBlock,
+  GalleryBlock,
+  KanbanBlock,
   MarkdownPaste,
+  Mention,
+  Math as MathExtension,
   MathBlock,
   MathInline,
   MemoBlock,
+  PollBlock,
 } from "../../editor/extensions";
 import { MultiTabCodeBlock, codeLowlight } from "../../editor/codeBlock";
 import { MarkdownInlineRules } from "../../editor/markdownInline";
 import {
+  BlockFormatting,
+  FormattingExtras,
+  FormattingShortcuts,
+} from "../../editor/formatting";
+import {
   registerEditorFlush,
+  registerDocumentAgentBridge,
   registerHeadingJump,
+  type AgentBlockSpec,
+  type DocumentAgentEdit,
   type DrawingKind,
   type DrawingEditDetail,
   type EmbedEditDetail,
@@ -53,6 +75,8 @@ import { api } from "../../lib/api";
 import {
   openExternalUrl,
   pickImageFile,
+  pickImageFiles,
+  pickLocalFile,
   readImageAsDataUrl,
 } from "../../lib/desktop";
 import {
@@ -81,11 +105,11 @@ import {
   type EmbedDialogResult,
 } from "./EditorDialogs";
 import { CommandPalette } from "./CommandPalette";
+import { ContentPicker } from "./ContentPicker";
 import { DrawingModal, preloadDrawingCanvas } from "./DrawingModal";
-import {
-  AiAssistPanel,
-  type AiApplyMode,
-} from "../ai/AiAssistPanel";
+import { EmojiPicker } from "./EmojiPicker";
+import { openAgentChat } from "../../lib/agent/events";
+import { matchesBinding, shortcutFor } from "../../lib/shortcuts";
 
 function stripTrailingEmptyParagraphs(html: string) {
   let result = html.trim();
@@ -99,7 +123,7 @@ function stripTrailingEmptyParagraphs(html: string) {
 const EDITOR_EXTENSIONS = [
   StarterKit.configure({
     codeBlock: false,
-    heading: { levels: [1, 2, 3] },
+    heading: { levels: [1, 2, 3, 4, 5, 6] },
     link: {
       openOnClick: false,
       autolink: true,
@@ -116,8 +140,9 @@ const EDITOR_EXTENSIONS = [
   TableRow,
   TableHeader,
   TableCell,
-  TextAlign.configure({ types: ["heading", "paragraph"] }),
+  TextAlign.configure({ types: ["heading", "paragraph", "math", "mathBlock"] }),
   TextStyle,
+  FontSize,
   Color,
   Highlight.configure({ multicolor: true }),
   Image.configure({ allowBase64: true }),
@@ -129,6 +154,19 @@ const EDITOR_EXTENSIONS = [
   Callout,
   DrawingBlock,
   DiagramBlock,
+  DetailsBlock,
+  Column,
+  ColumnsBlock,
+  GalleryBlock,
+  CalendarBlock,
+  DateInline,
+  PollBlock,
+  CheckinBlock,
+  EncryptedBlock,
+  FileBlock,
+  KanbanBlock,
+  Mention,
+  MathExtension,
   MathBlock,
   MathInline,
   EmbedBlock,
@@ -137,6 +175,9 @@ const EDITOR_EXTENSIONS = [
   DocReference,
   MarkdownPaste,
   MarkdownInlineRules,
+  BlockFormatting,
+  FormattingExtras,
+  FormattingShortcuts,
 ];
 
 type EditorDialogState =
@@ -209,13 +250,10 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [dialog, setDialog] = useState<EditorDialogState>(null);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [aiPanel, setAiPanel] = useState<{
-    context: string;
-    contextLabel: string;
-    hasSelection: boolean;
-    range: { from: number; to: number };
-  } | null>(null);
-  const aiRangeRef = useRef<{ from: number; to: number } | null>(null);
+  const [contentPicker, setContentPicker] = useState<
+    "reference" | "mention" | null
+  >(null);
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const hadDialogRef = useRef(false);
 
   const editorRef = useRef<Editor | null>(null);
@@ -242,10 +280,15 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
   const markDirtyRef = useRef<() => void>(() => {});
   const scheduleOutlineRef = useRef<() => void>(() => {});
   const openCommandRef = useRef<() => void>(() => {});
+  const openMentionRef = useRef<() => void>(() => {});
   const dialogOpenRef = useRef(false);
   const commandOpenRef = useRef(false);
+  const contentPickerRef = useRef<"reference" | "mention" | null>(null);
+  const emojiPickerOpenRef = useRef(false);
   dialogOpenRef.current = Boolean(dialog);
   commandOpenRef.current = commandOpen;
+  contentPickerRef.current = contentPicker;
+  emojiPickerOpenRef.current = emojiPickerOpen;
 
   const queueSave = useCallback(() => {
     if (scheduleTimerRef.current !== null) {
@@ -409,6 +452,31 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
       handleKeyDown: (view, event) => {
         if (event.isComposing || event.keyCode === 229) return false;
         if (
+          event.key === "@" &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey
+        ) {
+          const { $from, empty } = view.state.selection;
+          if (
+            empty &&
+            $from.parent.isTextblock &&
+            !$from.parent.type.spec.code &&
+            !$from.marks().some((mark) => mark.type.name === "code") &&
+            ($from.parentOffset === 0 ||
+              /\s/.test(
+                $from.parent.textContent.slice(
+                  Math.max(0, $from.parentOffset - 1),
+                  $from.parentOffset,
+                ),
+              ))
+          ) {
+            event.preventDefault();
+            openMentionRef.current();
+            return true;
+          }
+        }
+        if (
           event.key === "/" &&
           !event.ctrlKey &&
           !event.metaKey &&
@@ -491,38 +559,6 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
   );
 
   useEffect(() => {
-    if (!aiPanel || !editor) {
-      aiRangeRef.current = null;
-      return;
-    }
-    aiRangeRef.current = {
-      from: aiPanel.range.from,
-      to: aiPanel.range.to,
-    };
-    const handleTransaction = (props: {
-      transaction: {
-        mapping: { map: (pos: number, assoc?: number) => number };
-      };
-    }) => {
-      const current = aiRangeRef.current;
-      if (!current) return;
-      if (current.from === current.to) {
-        const mapped = props.transaction.mapping.map(current.from, 1);
-        aiRangeRef.current = { from: mapped, to: mapped };
-        return;
-      }
-      aiRangeRef.current = {
-        from: props.transaction.mapping.map(current.from, 1),
-        to: props.transaction.mapping.map(current.to, -1),
-      };
-    };
-    editor.on("transaction", handleTransaction);
-    return () => {
-      editor.off("transaction", handleTransaction);
-    };
-  }, [aiPanel, editor]);
-
-  useEffect(() => {
     scheduleSaveRef.current = queueSave;
     saveNowRef.current = saveNow;
     markDirtyRef.current = markDirty;
@@ -530,6 +566,192 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
   }, [markDirty, queueSave, saveNow, scheduleOutlineUpdate]);
 
   useEffect(() => registerEditorFlush(() => saveNowRef.current()), []);
+
+  useEffect(() => {
+    if (!editor) return;
+    const applyEdit = (
+      edit: DocumentAgentEdit,
+    ): { ok: boolean; message: string } => {
+      const current = editorRef.current;
+      if (!current || current.isDestroyed) {
+        return { ok: false, message: "当前没有可编辑的文档" };
+      }
+      const html = markdownToHtml(edit.markdown);
+      if (!html || html === "<p></p>") {
+        return { ok: false, message: "没有可写入的内容" };
+      }
+      const { from, to } = current.state.selection;
+      if (edit.mode === "replace-document") {
+        current
+          .chain()
+          .focus()
+          .setContent(html, { emitUpdate: true })
+          .run();
+        return { ok: true, message: "已替换当前文档正文" };
+      }
+      if (edit.mode === "append") {
+        current.chain().focus("end").insertContent(html).run();
+        return { ok: true, message: "已追加到文档末尾" };
+      }
+      if (edit.mode === "replace-selection" && to > from) {
+        current
+          .chain()
+          .focus()
+          .setTextSelection({ from, to })
+          .insertContent(html)
+          .run();
+        return { ok: true, message: "已替换当前选区" };
+      }
+      current
+        .chain()
+        .focus()
+        .setTextSelection(to)
+        .insertContent(html)
+        .run();
+      return { ok: true, message: "已插入到当前光标位置" };
+    };
+
+    const insertBlock = (
+      block: AgentBlockSpec,
+    ): { ok: boolean; message: string } => {
+      const current = editorRef.current;
+      if (!current || current.isDestroyed) {
+        return { ok: false, message: "请先打开或创建一篇文档" };
+      }
+      const insertAt = current.state.selection.to;
+      let content: Parameters<typeof current.commands.insertContentAt>[1] | null =
+        null;
+      let label = "";
+      if (block.type === "formula") {
+        const latex = block.latex.trim();
+        if (!latex) return { ok: false, message: "公式内容不能为空" };
+        content = {
+          type: "math",
+          attrs: {
+            latex,
+            textAlign: block.align ?? "left",
+          },
+        };
+        label = "公式";
+      } else if (block.type === "mermaid") {
+        if (!block.code.trim()) {
+          return { ok: false, message: "Mermaid 代码不能为空" };
+        }
+        content = {
+          type: "diagramBlock",
+          attrs: { code: block.code.trim(), svg: "" },
+        };
+        label = "Mermaid 图表";
+      } else if (block.type === "callout") {
+        const tone = block.tone ?? "info";
+        const emoji =
+          tone === "tip"
+            ? "✨"
+            : tone === "success"
+              ? "✅"
+              : tone === "warning"
+                ? "⚠️"
+                : tone === "danger"
+                  ? "🚨"
+                  : "💡";
+        content = {
+          type: "callout",
+          attrs: { type: tone, emoji },
+          content: block.text.trim()
+            ? [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: block.text.trim() }],
+                },
+              ]
+            : [{ type: "paragraph" }],
+        };
+        label = "提示块";
+      } else if (block.type === "table") {
+        const rows = block.rows.filter((row) => row.length > 0);
+        if (!rows.length) return { ok: false, message: "表格至少需要一行" };
+        const width = Math.max(...rows.map((row) => row.length));
+        const escapeCell = (value: string) =>
+          String(value ?? "")
+            .replace(/\|/g, "\\|")
+            .replace(/\r?\n/g, "<br>");
+        const lines = [
+          `| ${Array.from({ length: width }, (_, index) => escapeCell(rows[0][index] ?? "")).join(" | ")} |`,
+          `| ${Array.from({ length: width }, () => "---").join(" | ")} |`,
+          ...rows
+            .slice(1)
+            .map(
+              (row) =>
+                `| ${Array.from({ length: width }, (_, index) => escapeCell(row[index] ?? "")).join(" | ")} |`,
+            ),
+        ];
+        content = markdownToHtml(lines.join("\n"));
+        label = "表格";
+      } else if (block.type === "drawing") {
+        content = {
+          type: "drawingBlock",
+          attrs: {
+            kind: block.kind,
+            title: block.title.trim() || (block.kind === "mindmap" ? "未命名脑图" : "未命名画板"),
+            scene: block.scene,
+            svg: "",
+          },
+        };
+        label = block.kind === "mindmap" ? "思维导图" : "画板";
+      } else if (block.type === "image") {
+        if (!block.src.trim()) return { ok: false, message: "图片地址不能为空" };
+        content = {
+          type: "image",
+          attrs: {
+            src: block.src,
+            alt: block.alt ?? "导入图片",
+          },
+        };
+        label = "图片";
+      } else if (block.type === "divider") {
+        content = { type: "horizontalRule" };
+        label = "分割线";
+      }
+      if (!content) return { ok: false, message: "不支持的块类型" };
+      current
+        .chain()
+        .focus()
+        .insertContentAt(insertAt, content)
+        .run();
+      return { ok: true, message: `已插入${label}` };
+    };
+
+    return registerDocumentAgentBridge({
+      getSnapshot: () => {
+        const current = editorRef.current;
+        if (!current || current.isDestroyed) return null;
+        const { from, to } = current.state.selection;
+        return {
+          id: doc.id,
+          title: titleRef.current.trim() || "无标题文档",
+          markdown: htmlToMarkdown(current.getHTML()).trim(),
+          text: current.getText({ blockSeparator: "\n" }),
+          selection: { from, to },
+          selectionText:
+            to > from
+              ? current.state.doc
+                  .textBetween(from, to, "\n\n", "\n")
+                  .trim()
+              : "",
+        };
+      },
+      applyEdit,
+      insertBlock,
+      setTitle: (nextTitle) => {
+        const clean = nextTitle.trim().slice(0, 160);
+        if (!clean) return false;
+        setTitle(clean);
+        titleRef.current = clean;
+        markDirtyRef.current();
+        return true;
+      },
+    });
+  }, [doc.id, editor]);
 
   useEffect(() => {
     let cancelled = false;
@@ -553,10 +775,27 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
 
   useEffect(() => {
     const handleGlobalKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (!(event.ctrlKey || event.metaKey)) return;
-      if (event.key !== "/" && event.code !== "Slash") return;
+      if (
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.defaultPrevented
+      ) {
+        return;
+      }
+      const binding = shortcutFor(
+        useAppStore.getState().settings,
+        "commandPalette",
+      );
+      if (!binding || !matchesBinding(event, binding)) return;
       if (dialogOpenRef.current || commandOpenRef.current) return;
+      if (contentPickerRef.current || emojiPickerOpenRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        setContentPicker(null);
+        setEmojiPickerOpen(false);
+        setCommandOpen(true);
+        return;
+      }
       const editorElement = editorRef.current?.view.dom;
       if (!editorElement) return;
       const target = event.target instanceof Node ? event.target : null;
@@ -576,7 +815,17 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
   useEffect(() => {
     openCommandRef.current = () => {
       if (dialogOpenRef.current || commandOpenRef.current) return;
+      setContentPicker(null);
+      setEmojiPickerOpen(false);
       setCommandOpen(true);
+    };
+  }, []);
+
+  useEffect(() => {
+    openMentionRef.current = () => {
+      if (dialogOpenRef.current || commandOpenRef.current) return;
+      setEmojiPickerOpen(false);
+      setContentPicker("mention");
     };
   }, []);
 
@@ -730,6 +979,68 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
     }
   };
 
+  const handleInsertGallery = async (variant: "gallery" | "album") => {
+    try {
+      const files = await pickImageFiles();
+      if (!files.length) return;
+      const images: Array<{ src: string; alt: string }> = [];
+      for (const file of files) {
+        if (file.size > 8 * 1024 * 1024) {
+          useAppStore.getState().showToast(`${file.name} 超过 8 MB，已跳过`, "error");
+          continue;
+        }
+        try {
+          images.push({
+            src: await readImageAsDataUrl(file),
+            alt: file.name,
+          });
+        } catch {
+          // Skip unreadable images while keeping the rest.
+        }
+      }
+      if (!images.length) return;
+      const currentEditor = editorRef.current;
+      if (!currentEditor) return;
+      const insertAt = currentEditor.state.selection.to;
+      currentEditor
+        .chain()
+        .focus()
+        .insertContentAt(insertAt, {
+          type: "galleryBlock",
+          attrs: { variant, images: JSON.stringify(images) },
+        })
+        .run();
+    } catch (error) {
+      useAppStore.getState().showToast(
+        error instanceof Error ? error.message : "图片插入失败",
+        "error",
+      );
+    }
+  };
+
+  const handleInsertLocalFile = async () => {
+    try {
+      const picked = await pickLocalFile();
+      if (!picked) return;
+      const currentEditor = editorRef.current;
+      if (!currentEditor) return;
+      const insertAt = currentEditor.state.selection.to;
+      currentEditor
+        .chain()
+        .focus()
+        .insertContentAt(insertAt, {
+          type: "fileBlock",
+          attrs: picked,
+        })
+        .run();
+    } catch (error) {
+      useAppStore.getState().showToast(
+        error instanceof Error ? error.message : "本地文件插入失败",
+        "error",
+      );
+    }
+  };
+
   const handleDrawingSave = (result: {
     kind: DrawingKind;
     scene: string;
@@ -769,74 +1080,55 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
   };
 
   const openDrawing = useCallback((kind: DrawingKind) => {
-    const insertAt = editorRef.current?.state.selection.to;
-    setDialog({
-      kind: "drawing",
-      mode: "insert",
-      pos: insertAt,
-      drawingKind: kind,
-      scene: "",
-      svg: "",
-      title: kind === "mindmap" ? "未命名脑图" : "未命名画板",
-    });
+    const currentEditor = editorRef.current;
+    if (!currentEditor) return;
+    const insertAt = currentEditor.state.selection.to;
+    currentEditor
+      .chain()
+      .focus()
+      .insertContentAt(insertAt, {
+        type: "drawingBlock",
+        attrs: {
+          kind,
+          scene: "",
+          svg: "",
+          title: kind === "mindmap" ? "未命名脑图" : "未命名画板",
+        },
+      })
+      .run();
   }, []);
 
   const openAiPanel = useCallback(() => {
-    const current = editorRef.current;
-    if (!current) return;
-    const { from, to } = current.state.selection;
-    const hasSelection = to > from;
-    const selectedText = hasSelection
-      ? current.state.doc.textBetween(from, to, "\n\n", "\n").trim()
-      : "";
-    const docText = current.state.doc
-      .textBetween(0, current.state.doc.content.size, "\n\n", "\n")
-      .trim();
-    setAiPanel({
-      context: hasSelection ? selectedText : docText.slice(-1600),
-      contextLabel: hasSelection ? "当前选区" : "当前文档上下文",
-      hasSelection,
-      range: { from, to },
-    });
-    aiRangeRef.current = { from, to };
+    openAgentChat();
   }, []);
-
-  const applyAiResult = useCallback(
-    (markdown: string, mode: AiApplyMode) => {
-      const current = editorRef.current;
-      const panel = aiPanel;
-      if (!current || !panel) return;
-      const range = aiRangeRef.current ?? panel.range;
-      const html = markdownToHtml(markdown);
-      if (!html || html === "<p></p>") return;
-      if (mode === "append") {
-        current.chain().focus("end").insertContent(html).run();
-        return;
-      }
-      if (mode === "replace" && panel.hasSelection) {
-        current
-          .chain()
-          .focus()
-          .setTextSelection({ from: range.from, to: range.to })
-          .insertContent(html)
-          .run();
-        return;
-      }
-      current
-        .chain()
-        .focus()
-        .setTextSelection(range.to)
-        .insertContent(html)
-        .run();
-    },
-    [aiPanel],
-  );
 
   const closeCommandPalette = useCallback((refocusEditor = true) => {
     setCommandOpen(false);
     if (refocusEditor) {
       const active = document.activeElement;
       if (active instanceof HTMLElement && active.closest(".command-palette")) {
+        active.blur();
+      }
+      editorRef.current?.commands.focus();
+    }
+  }, []);
+
+  const closeContentPicker = useCallback((refocusEditor = true) => {
+    setContentPicker(null);
+    if (refocusEditor) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.closest(".content-picker")) {
+        active.blur();
+      }
+      editorRef.current?.commands.focus();
+    }
+  }, []);
+
+  const closeEmojiPicker = useCallback((refocusEditor = true) => {
+    setEmojiPickerOpen(false);
+    if (refocusEditor) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.closest(".emoji-picker")) {
         active.blur();
       }
       editorRef.current?.commands.focus();
@@ -954,6 +1246,7 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
           <>
             <EditorToolbar
               editor={editor}
+              defaultFontSize={`${settings.fontSize}px`}
               onInsertImage={() => void handleInsertImage()}
               onInsertLink={openLinkDialog}
               onInsertEmbed={() =>
@@ -964,10 +1257,8 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
                 })
               }
               onOpenDrawing={openDrawing}
-              onOpenCommandPalette={() => setCommandOpen(true)}
-              onOpenAi={openAiPanel}
             />
-            {!dialog && !commandOpen && (
+            {!dialog && !commandOpen && !contentPicker && !emojiPickerOpen && (
               <TableContextToolbar editor={editor} />
             )}
             <EditorContent editor={editor} className="editor-content" />
@@ -987,6 +1278,27 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
               }
               onOpenDrawing={openDrawing}
               onOpenAi={openAiPanel}
+              onInsertGallery={(variant) => void handleInsertGallery(variant)}
+              onInsertLocalFile={() => void handleInsertLocalFile()}
+              onOpenEmojiPicker={() => {
+                setContentPicker(null);
+                setEmojiPickerOpen(true);
+              }}
+              onOpenContentPicker={(mode) => {
+                setEmojiPickerOpen(false);
+                setContentPicker(mode);
+              }}
+            />
+            <ContentPicker
+              editor={editor}
+              open={Boolean(contentPicker)}
+              mode={contentPicker ?? "reference"}
+              onClose={closeContentPicker}
+            />
+            <EmojiPicker
+              editor={editor}
+              open={emojiPickerOpen}
+              onClose={closeEmojiPicker}
             />
           </>
         ) : (
@@ -1066,17 +1378,6 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
         />
       )}
 
-      <AiAssistPanel
-        open={Boolean(aiPanel)}
-        onClose={() => {
-          setAiPanel(null);
-          editorRef.current?.commands.focus();
-        }}
-        context={aiPanel?.context ?? ""}
-        contextLabel={aiPanel?.contextLabel ?? "当前文档上下文"}
-        hasSelection={Boolean(aiPanel?.hasSelection)}
-        onApply={applyAiResult}
-      />
     </div>
   );
 }

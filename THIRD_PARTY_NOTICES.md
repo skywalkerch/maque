@@ -7,7 +7,7 @@
 ## 素材审计结果
 
 - `public/maque.svg` 为本项目原创麻雀图标；`src-tauri/icons/` 下的桌面与移动端图标均由该 SVG 生成。
-- 运行时图标由 `lucide-react` 依赖包在渲染时提供，仓库内未复制第三方图标文件。
+- 运行时图标统一由 `@ant-design/icons` 依赖包提供，少量无内置对应形状的图标使用 Ant Design `Icon` 组件包装项目自绘矢量。
 - 字体由 `@fontsource-variable/noto-sans-sc` 与 `@fontsource-variable/outfit` 依赖包提供，遵循 SIL Open Font License 1.1；仓库内未复制系统字体或其他第三方字体文件。
 - 仓库内没有第三方图片、音频、视频、PDF、Draw.io 模板或设计文件；已移除项目脚手架遗留的模板图标。
 - 演示与导出内容中的示例文字、图表定义、画板内容均为本项目编写或由用户本地生成。
@@ -18,6 +18,7 @@
 | --- | --- | --- | --- |
 | `@fontsource-variable/noto-sans-sc` | 6.0.1 | OFL-1.1 | https://github.com/fontsource/font-files |
 | `@fontsource-variable/outfit` | 6.0.0 | OFL-1.1 | https://github.com/fontsource/font-files |
+| `@ant-design/icons` | 6.3.4 | MIT | https://github.com/ant-design/ant-design-icons |
 | `@tauri-apps/api` | 2.13.0 | Apache-2.0 OR MIT | https://github.com/tauri-apps/tauri |
 | `@tauri-apps/plugin-dialog` | 2.9.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
 | `@tauri-apps/plugin-opener` | 2.7.3 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
@@ -25,9 +26,9 @@
 | `antd` | 6.7.5 | MIT | https://github.com/ant-design/ant-design |
 | `clsx` | 2.1.1 | MIT | https://github.com/lukeed/clsx |
 | `dompurify` | 3.5.2 | MPL-2.0 OR Apache-2.0（本项目按 Apache-2.0 使用） | https://github.com/cure53/DOMPurify |
+| `emoji-picker-react` | 5.8.1 | MIT | https://github.com/ealush/emoji-picker-react |
 | `katex` | 0.19.4 | MIT | https://github.com/KaTeX/KaTeX |
 | `lowlight` | 3.3.0 | MIT | https://github.com/wooorm/lowlight |
-| `lucide-react` | 1.96.0 | ISC | https://github.com/lucide-icons/lucide |
 | `marked` | 18.4.5 | MIT | https://github.com/markedjs/marked |
 | `mermaid` | 13.0.0 | MIT | https://github.com/mermaid-js/mermaid |
 | `motion` | 15.0.3 | MIT | https://github.com/motiondivision/motion |
@@ -41,7 +42,7 @@
 说明：
 
 - 前端安装树共约 220 个包，均为 MIT、ISC、Apache-2.0、BSD-2-Clause、BSD-3-Clause、MPL-2.0 或 OFL-1.1 等开源许可证；完整版本与依赖关系见 `bun.lock`，各包自带的 `LICENSE` 文件保留在 `node_modules/<package>/` 中。
-- 重点传递依赖包括：`highlight.js` 11.11.2（BSD-3-Clause，经 `lowlight` 引入）、`dompurify` 的依赖 `@mixmark-io/domino` 2.3.0（BSD-2-Clause AND MIT）、Mermaid 的词法/布局与图表依赖（MIT/ISC）、Ant Design 的 `rc-*` 与 `@ant-design/cssinjs` 系列（MIT）。
+- 重点传递依赖包括：`highlight.js` 11.11.2（BSD-3-Clause，经 `lowlight` 引入）、`dompurify` 的依赖 `@mixmark-io/domino` 2.3.0（BSD-2-Clause AND MIT）、`emoji-picker-react` 的依赖 `shipstyles` 1.1.0（MIT）、Mermaid 的词法/布局与图表依赖（MIT/ISC）、Ant Design 的 `rc-*` 与 `@ant-design/cssinjs` 系列（MIT）。
 - 应用运行时不包含 `devDependencies` 中的构建工具；这些工具仅在开发与打包阶段使用。
 
 ## 前端构建与开发依赖

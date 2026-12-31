@@ -10,13 +10,10 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { Segmented } from "antd";
 import { getStroke } from "perfect-freehand";
 import {
   ArrowUpRight,
   Check,
-  Circle,
-  Diamond,
   GitBranch,
   Hand,
   Maximize2,
@@ -25,7 +22,7 @@ import {
   PenTool,
   Plus,
   Redo2,
-  Square,
+  Shapes,
   StickyNote,
   Trash2,
   Type,
@@ -33,7 +30,7 @@ import {
   X,
   ZoomIn,
   ZoomOut,
-} from "lucide-react";
+} from "../components/ui/icons";
 import { uid } from "../lib/utils";
 import type { DrawingKind } from "./bridge";
 import {
@@ -46,13 +43,16 @@ import {
   type SnapGuide,
 } from "./board/alignment";
 import {
+  BOARD_SHAPE_KINDS,
   BOARD_FILL_COLORS,
   BOARD_STROKE_COLORS,
   MINDMAP_PALETTES,
   STICKY_COLORS,
   cloneScene,
-  createMindmapData,
   exportSceneSvg,
+  findArrowLabelAt,
+  getArrowLabelBounds,
+  getArrowLabelPoint,
   getConnectionPorts,
   getElementBounds,
   getSceneBounds,
@@ -62,10 +62,13 @@ import {
   parseBoardScene,
   reconcileArrowBindings,
   resizeElement,
+  sceneIncludesMindmap,
   translateElement,
   type ArrowBinding,
+  type ArrowElement,
   type BoardElement,
   type BoardScene,
+  type BoardShapeKind,
   type BoardTool,
   type Bounds,
   type FreehandElement,
@@ -76,6 +79,10 @@ import {
   type ShapeElement,
   type TextElement,
 } from "./board/model";
+
+function isBoardShapeTool(tool: BoardTool): tool is BoardShapeKind {
+  return (BOARD_SHAPE_KINDS as readonly string[]).includes(tool);
+}
 
 const BOARD_FONT =
   '"Outfit Variable", "Noto Sans SC Variable", "PingFang SC", "Hiragino Sans GB", sans-serif';
@@ -131,6 +138,14 @@ type Interaction =
       changed: boolean;
     }
   | {
+      kind: "move-label";
+      pointerId: number;
+      id: string;
+      start: Point;
+      snapshot: BoardScene;
+      changed: boolean;
+    }
+  | {
       kind: "resize";
       pointerId: number;
       id: string;
@@ -154,13 +169,18 @@ export interface DrawingCanvasProps {
   title: string;
   kind: DrawingKind;
   theme: "light" | "dark";
+  variant?: "modal" | "inline";
   onCancel: () => void;
-  onSave: (result: {
+  onSave: (result: DrawingCanvasResult) => void;
+  onChange?: (result: DrawingCanvasResult) => void;
+  resultGetterRef?: { current: (() => DrawingCanvasResult) | null };
+}
+
+export interface DrawingCanvasResult {
     kind: DrawingKind;
     scene: string;
     svg: string;
     title: string;
-  }) => void;
 }
 
 function getFreehandPath(points: Point[], width: number) {
@@ -272,7 +292,136 @@ function NodeText({
   );
 }
 
-function BoardElementView({ element }: { element: BoardElement }) {
+function ShapeGeometry({ element }: { element: ShapeElement }) {
+  const { x, y, width, height, shape, fill, stroke, strokeWidth } = element;
+  if (shape === "ellipse") {
+    return (
+      <ellipse
+        cx={x + width / 2}
+        cy={y + height / 2}
+        rx={width / 2}
+        ry={height / 2}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+      />
+    );
+  }
+  if (shape === "diamond") {
+    return (
+      <polygon
+        points={`${x + width / 2},${y} ${x + width},${y + height / 2} ${
+          x + width / 2
+        },${y + height} ${x},${y + height / 2}`}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        strokeLinejoin="round"
+      />
+    );
+  }
+  if (shape === "parallelogram") {
+    const offset = Math.min(28, width * 0.18);
+    return (
+      <polygon
+        points={`${x + offset},${y} ${x + width},${y} ${
+          x + width - offset
+        },${y + height} ${x},${y + height}`}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        strokeLinejoin="round"
+      />
+    );
+  }
+  if (shape === "hexagon") {
+    const inset = Math.min(26, width * 0.2);
+    return (
+      <polygon
+        points={`${x + inset},${y} ${x + width - inset},${y} ${
+          x + width
+        },${y + height / 2} ${x + width - inset},${y + height} ${
+          x + inset
+        },${y + height} ${x},${y + height / 2}`}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        strokeLinejoin="round"
+      />
+    );
+  }
+  if (shape === "cylinder") {
+    const ry = Math.min(14, height * 0.18);
+    const body = `M ${x} ${y + ry} A ${width / 2} ${ry} 0 0 1 ${
+      x + width
+    } ${y + ry} L ${x + width} ${y + height - ry} A ${width / 2} ${ry} 0 0 1 ${
+      x
+    } ${y + height - ry} Z`;
+    return (
+      <g>
+        <path
+          d={body}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+          strokeLinejoin="round"
+        />
+        <ellipse
+          cx={x + width / 2}
+          cy={y + ry}
+          rx={width / 2}
+          ry={ry}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+        />
+      </g>
+    );
+  }
+  if (shape === "document") {
+    const wave = Math.min(14, height * 0.16);
+    const d = `M ${x} ${y} H ${x + width} V ${y + height - wave} C ${
+      x + width * 0.76
+    } ${y + height + wave * 0.5}, ${x + width * 0.58} ${
+      y + height - wave * 1.2
+    }, ${x + width * 0.4} ${y + height - wave * 0.35} C ${
+      x + width * 0.26
+    } ${y + height + wave * 0.25}, ${x + width * 0.12} ${
+      y + height - wave * 0.2
+    }, ${x} ${y + height} Z`;
+    return (
+      <path
+        d={d}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        strokeLinejoin="round"
+      />
+    );
+  }
+  const rx =
+    shape === "sticky" ? 6 : shape === "roundRect" ? Math.min(20, height * 0.3) : 4;
+  return (
+    <rect
+      x={x}
+      y={y}
+      width={width}
+      height={height}
+      rx={rx}
+      fill={fill}
+      stroke={stroke}
+      strokeWidth={shape === "sticky" ? 1.2 : strokeWidth}
+    />
+  );
+}
+
+function BoardElementView({
+  element,
+  dark = false,
+}: {
+  element: BoardElement;
+  dark?: boolean;
+}) {
   if (element.type === "freehand") {
     return <FreehandElementView element={element} />;
   }
@@ -284,6 +433,7 @@ function BoardElementView({ element }: { element: BoardElement }) {
       element.endY,
       element.width,
     );
+    const labelBounds = getArrowLabelBounds(element);
     return (
       <g>
         <path
@@ -294,6 +444,39 @@ function BoardElementView({ element }: { element: BoardElement }) {
           strokeLinecap="round"
         />
         <path d={arrow.head} fill={element.color} stroke="none" />
+        {labelBounds ? (
+          <foreignObject
+            x={labelBounds.x}
+            y={labelBounds.y}
+            width={labelBounds.width}
+            height={labelBounds.height}
+          >
+            <div
+              className="board-arrow-label"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: "100%",
+                height: "100%",
+                boxSizing: "border-box",
+                padding: "0 6px",
+                borderRadius: 6,
+                background: dark ? "#1d201f" : "#ffffff",
+                color: dark ? "#eef2f0" : "#2f353c",
+                fontFamily: BOARD_FONT,
+                fontSize: 12.5,
+                fontWeight: 520,
+                lineHeight: 1.2,
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {element.text}
+            </div>
+          </foreignObject>
+        ) : null}
       </g>
     );
   }
@@ -309,7 +492,7 @@ function BoardElementView({ element }: { element: BoardElement }) {
           text={element.text}
           color={element.color}
           fontSize={element.fontSize}
-          fontWeight={520}
+          fontWeight={500}
           align="left"
           padding={4}
         />
@@ -317,54 +500,34 @@ function BoardElementView({ element }: { element: BoardElement }) {
     );
   }
 
-  const { x, y, width, height, shape, fill, stroke, strokeWidth } = element;
-  const shapeNode =
-    shape === "ellipse" ? (
-      <ellipse
-        cx={x + width / 2}
-        cy={y + height / 2}
-        rx={width / 2}
-        ry={height / 2}
-        fill={fill}
-        stroke={stroke}
-        strokeWidth={strokeWidth}
-      />
-    ) : shape === "diamond" ? (
-      <polygon
-        points={`${x + width / 2},${y} ${x + width},${y + height / 2} ${
-          x + width / 2
-        },${y + height} ${x},${y + height / 2}`}
-        fill={fill}
-        stroke={stroke}
-        strokeWidth={strokeWidth}
-        strokeLinejoin="round"
-      />
-    ) : (
-      <rect
-        x={x}
-        y={y}
-        width={width}
-        height={height}
-        rx={shape === "sticky" ? 16 : 18}
-        fill={fill}
-        stroke={stroke}
-        strokeWidth={shape === "sticky" ? 1.4 : strokeWidth}
-      />
-    );
+  const { x, y, width, height, shape } = element;
+  const sticky = shape === "sticky";
+  const textPadding =
+    sticky
+      ? 16
+      : shape === "diamond"
+        ? 28
+        : shape === "parallelogram" || shape === "hexagon"
+          ? 24
+          : shape === "cylinder"
+            ? 18
+            : shape === "document"
+              ? 16
+              : 12;
 
   return (
     <g>
-      {shapeNode}
+      <ShapeGeometry element={element} />
       {element.text ? (
         <foreignObject x={x} y={y} width={width} height={height}>
           <NodeText
             text={element.text}
-            color={shape === "sticky" ? "#3c3827" : stroke}
-            fontSize={shape === "sticky" ? 15.5 : 16}
-            fontWeight={520}
-            align={shape === "sticky" ? "left" : "center"}
-            vertical={shape === "sticky" ? "top" : "center"}
-            padding={shape === "sticky" ? 16 : shape === "diamond" ? 26 : 14}
+            color={sticky ? "#3c3827" : dark ? "#e8ecea" : "#30343b"}
+            fontSize={sticky ? 15.5 : 15.5}
+            fontWeight={500}
+            align={sticky ? "left" : "center"}
+            vertical={sticky ? "top" : "center"}
+            padding={textPadding}
           />
         </foreignObject>
       ) : null}
@@ -381,21 +544,23 @@ function MindmapConnector({
   child: MindmapLayoutNode;
   color: string;
 }) {
-  const startX = child.side === 1 ? parent.x + parent.width : parent.x;
-  const startY = parent.y + parent.height / 2;
-  const endX = child.side === 1 ? child.x : child.x + child.width;
-  const endY = child.y + child.height / 2;
-  const distance = Math.max(42, Math.abs(endX - startX) * 0.48);
-  const c1x = startX + child.side * distance;
-  const c2x = endX - child.side * distance;
+  const startX = parent.x + parent.width;
+  const startY =
+    parent.depth === 0
+      ? parent.y + parent.height / 2
+      : parent.y + parent.height - 4;
+  const endX = child.x;
+  const endY = child.y + child.height - 4;
+  const distance = Math.max(28, Math.abs(endX - startX) * 0.5);
+  const c1x = startX + distance;
+  const c2x = endX - distance;
   return (
     <path
       d={`M ${startX} ${startY} C ${c1x} ${startY}, ${c2x} ${endY}, ${endX} ${endY}`}
       fill="none"
       stroke={color}
-      strokeWidth={2.6}
+      strokeWidth={2.2}
       strokeLinecap="round"
-      opacity={0.72}
     />
   );
 }
@@ -411,51 +576,196 @@ function MindmapNodeView({
 }) {
   const branchColor = palette.branches[node.branch % palette.branches.length];
   const isRoot = node.depth === 0;
-  const fill = isRoot ? palette.root : dark ? "#252928" : "#ffffff";
-  const textColor = isRoot
-    ? palette.rootText
-    : dark
-      ? "#eef2f0"
-      : "#27322e";
-  const accentX = node.side === 1 ? node.x : node.x + node.width - 4;
-
+  if (isRoot) {
+    return (
+      <g>
+        <rect
+          x={node.x}
+          y={node.y}
+          width={node.width}
+          height={node.height}
+          rx={12}
+          fill={dark ? "#2b3030" : palette.root}
+          stroke={dark ? "rgba(255, 255, 255, 0.08)" : "transparent"}
+          strokeWidth={1}
+        />
+        <foreignObject
+          x={node.x + 10}
+          y={node.y}
+          width={node.width - 20}
+          height={node.height}
+        >
+          <NodeText
+            text={node.text}
+            color={dark ? "#f1f3f5" : palette.rootText}
+            fontSize={15.5}
+            fontWeight={620}
+            padding={6}
+          />
+        </foreignObject>
+      </g>
+    );
+  }
+  const underlineY = node.y + node.height - 4;
   return (
     <g>
-      <rect
-        x={node.x}
-        y={node.y}
-        width={node.width}
-        height={node.height}
-        rx={isRoot ? 16 : 13}
-        fill={fill}
-        stroke={isRoot ? palette.root : branchColor}
-        strokeWidth={isRoot ? 0 : 2}
+      <line
+        x1={node.x}
+        y1={underlineY}
+        x2={node.x + node.width}
+        y2={underlineY}
+        stroke={branchColor}
+        strokeWidth={2.4}
+        strokeLinecap="round"
       />
-      {!isRoot && (
-        <rect
-          x={accentX}
-          y={node.y + 8}
-          width={4}
-          height={node.height - 16}
-          rx={2}
-          fill={branchColor}
-        />
-      )}
       <foreignObject
-        x={node.x + (isRoot ? 12 : 15)}
+        x={node.x + 2}
         y={node.y}
-        width={node.width - (isRoot ? 24 : 30)}
-        height={node.height}
+        width={node.width - 4}
+        height={node.height - 6}
       >
         <NodeText
           text={node.text}
-          color={textColor}
-          fontSize={isRoot ? 17 : 15.5}
-          fontWeight={isRoot ? 660 : 540}
-          padding={6}
+          color={dark ? "#eef2f0" : "#2f353c"}
+          fontSize={14.5}
+          fontWeight={500}
+          padding={4}
         />
       </foreignObject>
     </g>
+  );
+}
+
+const SHAPE_PICKER_GROUPS: Record<
+  "basic" | "flow",
+  Array<{ shape: BoardShapeKind; label: string }>
+> = {
+  basic: [
+    { shape: "rect", label: "矩形" },
+    { shape: "roundRect", label: "圆角矩形" },
+    { shape: "ellipse", label: "椭圆" },
+    { shape: "diamond", label: "菱形" },
+    { shape: "parallelogram", label: "平行四边形" },
+    { shape: "hexagon", label: "六边形" },
+    { shape: "sticky", label: "便签" },
+  ],
+  flow: [
+    { shape: "roundRect", label: "开始 / 结束" },
+    { shape: "rect", label: "处理" },
+    { shape: "diamond", label: "判断" },
+    { shape: "parallelogram", label: "输入 / 输出" },
+    { shape: "hexagon", label: "准备" },
+    { shape: "cylinder", label: "数据存储" },
+    { shape: "document", label: "文档" },
+  ],
+};
+
+function ShapeGlyph({
+  shape,
+  size = 22,
+}: {
+  shape: BoardShapeKind;
+  size?: number;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {shape === "rect" && (
+        <rect x="4" y="6" width="16" height="12" rx="1.2" />
+      )}
+      {shape === "roundRect" && (
+        <rect x="4" y="6" width="16" height="12" rx="4" />
+      )}
+      {shape === "ellipse" && <ellipse cx="12" cy="12" rx="8" ry="6" />}
+      {shape === "diamond" && <polygon points="12,3.5 20.5,12 12,20.5 3.5,12" />}
+      {shape === "parallelogram" && (
+        <polygon points="7,6 21,6 17,18 3,18" />
+      )}
+      {shape === "hexagon" && (
+        <polygon points="7,5 17,5 21,12 17,19 7,19 3,12" />
+      )}
+      {shape === "cylinder" && (
+        <>
+          <ellipse cx="12" cy="6.6" rx="6.4" ry="2.6" />
+          <path d="M5.6 6.6v10.2c0 1.4 2.9 2.6 6.4 2.6s6.4-1.2 6.4-2.6V6.6" />
+        </>
+      )}
+      {shape === "document" && (
+        <path d="M5 4.5h14v13.2c-1.5.4-2.7-.9-4.3-.4-1.7.5-2.6 1.8-4.2 1.1-1.9-.8-3.1.4-5.5-.3z" />
+      )}
+      {shape === "sticky" && (
+        <>
+          <path d="M5 4.5h14v9.5l-4.5 5H5z" />
+          <path d="M14.5 19v-5H19" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function ShapePicker({
+  activeShape,
+  tab,
+  onTabChange,
+  onPick,
+}: {
+  activeShape: BoardShapeKind | null;
+  tab: "basic" | "flow";
+  onTabChange: (tab: "basic" | "flow") => void;
+  onPick: (shape: BoardShapeKind) => void;
+}) {
+  const items = SHAPE_PICKER_GROUPS[tab];
+  return (
+    <div
+      className="shape-picker"
+      role="dialog"
+      aria-label="选择图形"
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <div className="shape-picker-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "basic"}
+          className={tab === "basic" ? "active" : ""}
+          onClick={() => onTabChange("basic")}
+        >
+          基础图形
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "flow"}
+          className={tab === "flow" ? "active" : ""}
+          onClick={() => onTabChange("flow")}
+        >
+          流程图
+        </button>
+      </div>
+      <div className="shape-picker-grid">
+        {items.map(({ shape, label }) => (
+          <button
+            key={`${tab}-${shape}`}
+            type="button"
+            className={activeShape === shape ? "active" : ""}
+            title={label}
+            aria-label={label}
+            onClick={() => onPick(shape)}
+          >
+            <ShapeGlyph shape={shape} />
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -494,7 +804,6 @@ function getPercentWidth(value: number) {
 }
 
 function syncSceneBindings(scene: BoardScene): BoardScene {
-  if (scene.kind !== "board") return scene;
   const elements = reconcileArrowBindings(scene.elements);
   return elements === scene.elements ? scene : { ...scene, elements };
 }
@@ -504,22 +813,29 @@ export default function DrawingCanvas({
   title: initialTitle,
   kind: initialKind,
   theme,
+  variant = "modal",
   onCancel,
   onSave,
+  onChange,
+  resultGetterRef,
 }: DrawingCanvasProps) {
   const [scene, setScene] = useState<BoardScene>(() =>
     parseBoardScene(initialSceneRaw, initialKind, initialTitle),
   );
-  const [title, setTitle] = useState(
-    initialTitle || (initialKind === "mindmap" ? "未命名脑图" : "未命名画板"),
-  );
+  const [title, setTitle] = useState(initialTitle || "未命名画布");
   const [tool, setTool] = useState<BoardTool>("select");
-  const [strokeColor, setStrokeColor] = useState(BOARD_STROKE_COLORS[0]);
+  const [strokeColor, setStrokeColor] = useState(() =>
+    theme === "dark" ? "#d7dedb" : BOARD_STROKE_COLORS[0],
+  );
   const [fillColor, setFillColor] = useState(BOARD_FILL_COLORS[0]);
   const [strokeWidth, setStrokeWidth] = useState(3);
   const [selection, setSelection] = useState<Selection>(null);
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [draftElement, setDraftElement] = useState<BoardElement | null>(null);
+  const [shapePickerOpen, setShapePickerOpen] = useState(false);
+  const [shapePickerTab, setShapePickerTab] = useState<"basic" | "flow">(
+    "basic",
+  );
   const [viewport, setViewport] = useState<Viewport>({
     x: 0,
     y: 0,
@@ -532,8 +848,10 @@ export default function DrawingCanvas({
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [connectionHint, setConnectionHint] =
     useState<ConnectionHint | null>(null);
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const shellRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const sceneRef = useRef(scene);
   const viewportRef = useRef(viewport);
@@ -547,6 +865,8 @@ export default function DrawingCanvas({
   const initializedViewportRef = useRef(false);
   const pastRef = useRef<BoardScene[]>([]);
   const futureRef = useRef<BoardScene[]>([]);
+  const lastChangeSignatureRef = useRef<string | null>(null);
+  const lastEmittedSceneRef = useRef<string | null>(null);
 
   sceneRef.current = scene;
   viewportRef.current = viewport;
@@ -555,7 +875,9 @@ export default function DrawingCanvas({
   spaceHeldRef.current = spaceHeld;
 
   const isDark = theme === "dark";
-  const activeKind = scene.kind;
+  const inline = variant === "inline";
+  const showMindmap = sceneIncludesMindmap(scene);
+  const activeShape = isBoardShapeTool(tool) ? tool : null;
   const mindmapLayout = useMemo(
     () => layoutMindmap(scene.mindmap),
     [scene.mindmap],
@@ -755,7 +1077,12 @@ export default function DrawingCanvas({
             current.mindmap.nodes.find((node) => node.id === id)?.text ?? "";
         } else {
           const element = current.elements.find((item) => item.id === id);
-          if (element && (element.type === "shape" || element.type === "text")) {
+          if (
+            element &&
+            (element.type === "shape" ||
+              element.type === "text" ||
+              element.type === "arrow")
+          ) {
             text = element.text;
           }
         }
@@ -804,7 +1131,9 @@ export default function DrawingCanvas({
           ...current,
           elements: current.elements.map((element) =>
             element.id === currentEditing.id &&
-            (element.type === "shape" || element.type === "text")
+            (element.type === "shape" ||
+              element.type === "text" ||
+              element.type === "arrow")
               ? { ...element, text: draft }
               : element,
           ),
@@ -812,7 +1141,9 @@ export default function DrawingCanvas({
         changed = current.elements.some(
           (element) =>
             element.id === currentEditing.id &&
-            (element.type === "shape" || element.type === "text") &&
+            (element.type === "shape" ||
+              element.type === "text" ||
+              element.type === "arrow") &&
             element.text !== draft,
         );
       }
@@ -893,7 +1224,7 @@ export default function DrawingCanvas({
           ? selectedNode.parentId ?? mindmap.rootId
           : selectedId;
       const id = uid();
-      const text = mode === "sibling" ? "新主题" : "子主题";
+      const text = "新建节点";
       const nextNode: MindmapNode = { id, parentId, text };
       setSceneWithHistory((previous) => ({
         ...previous,
@@ -919,25 +1250,23 @@ export default function DrawingCanvas({
     [setSceneWithHistory],
   );
 
-  const switchKind = useCallback(
-    (nextKind: DrawingKind) => {
-      if (nextKind === sceneRef.current.kind) return;
+  const activateMindmap = useCallback(() => {
+    const current = sceneRef.current;
+    setShapePickerOpen(false);
+    if (!sceneIncludesMindmap(current)) {
       setSceneWithHistory((previous) => ({
         ...previous,
-        kind: nextKind,
-        mindmap:
-          nextKind === "mindmap" && !previous.mindmap
-            ? createMindmapData()
-            : previous.mindmap,
+        kind: "mindmap",
       }));
+      setSelection({ type: "node", id: current.mindmap.rootId });
+      setTool("select");
       setSnapGuides([]);
       setConnectionHint(null);
-      setSelection(null);
       setEditing(null);
-      setTool("select");
-    },
-    [setSceneWithHistory],
-  );
+      return;
+    }
+    addMindNode("child");
+  }, [addMindNode, setSceneWithHistory]);
 
   const fitView = useCallback(() => {
     const stage = stageRef.current;
@@ -993,12 +1322,10 @@ export default function DrawingCanvas({
     const current = syncSceneBindings(sceneRef.current);
     const exported = exportSceneSvg(svgRef.current, current, theme);
     onSave({
-      kind: current.kind,
+      kind: sceneIncludesMindmap(current) ? "mindmap" : "board",
       scene: JSON.stringify(current),
       svg: exported,
-      title:
-        title.trim() ||
-        (current.kind === "mindmap" ? "未命名脑图" : "未命名画板"),
+      title: title.trim() || "未命名画布",
     });
   }, [onSave, saving, theme, title]);
 
@@ -1161,6 +1488,8 @@ export default function DrawingCanvas({
           endY: end.y,
           color: strokeColor,
           width: strokeWidth,
+          text: "",
+          labelT: 0.5,
           ...(interaction.startBinding
             ? { startBinding: interaction.startBinding }
             : {}),
@@ -1217,6 +1546,40 @@ export default function DrawingCanvas({
           elements: previous.elements.map((element) =>
             element.id === interaction.id
               ? translateElement(interaction.original, dx, dy)
+              : element,
+          ),
+        }));
+        return;
+      }
+      if (interaction.kind === "move-label") {
+        const currentArrow = sceneRef.current.elements.find(
+          (element): element is ArrowElement =>
+            element.id === interaction.id && element.type === "arrow",
+        );
+        if (!currentArrow) return;
+        const dx = currentArrow.endX - currentArrow.startX;
+        const dy = currentArrow.endY - currentArrow.startY;
+        const lengthSquared = dx * dx + dy * dy || 1;
+        const rawT =
+          ((world.x - currentArrow.startX) * dx +
+            (world.y - currentArrow.startY) * dy) /
+          lengthSquared;
+        const labelT = Math.min(0.96, Math.max(0.04, rawT));
+        if (
+          !interaction.changed &&
+          Math.abs(labelT - currentArrow.labelT) *
+            Math.sqrt(lengthSquared) *
+            zoom <
+            2
+        ) {
+          return;
+        }
+        interaction.changed = true;
+        updateSceneLive((previous) => ({
+          ...previous,
+          elements: previous.elements.map((element) =>
+            element.id === interaction.id && element.type === "arrow"
+              ? { ...element, labelT }
               : element,
           ),
         }));
@@ -1333,7 +1696,9 @@ export default function DrawingCanvas({
         }
         updateDraft(null);
       } else if (
-        (interaction.kind === "move" || interaction.kind === "resize") &&
+        (interaction.kind === "move" ||
+          interaction.kind === "resize" ||
+          interaction.kind === "move-label") &&
         interaction.changed
       ) {
         commitSnapshot(interaction.snapshot);
@@ -1393,6 +1758,11 @@ export default function DrawingCanvas({
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
     if (event.button !== 0 && event.button !== 1) return;
+    if (inline) {
+      event.stopPropagation();
+      stageRef.current?.focus({ preventScroll: true });
+    }
+    if (shapePickerOpen) setShapePickerOpen(false);
     if (editingRef.current) {
       commitEditing();
     }
@@ -1412,15 +1782,6 @@ export default function DrawingCanvas({
         startClient: { x: event.clientX, y: event.clientY },
         startViewport: currentViewport,
       });
-      return;
-    }
-    if (activeKind === "mindmap") {
-      const hit = hitTestMindmap(mindmapLayout, world);
-      if (hit) {
-        setSelection({ type: "node", id: hit.id });
-      } else {
-        setSelection(null);
-      }
       return;
     }
 
@@ -1452,6 +1813,21 @@ export default function DrawingCanvas({
       });
       return;
     }
+    if (tool === "select") {
+      const labelArrow = findArrowLabelAt(current.elements, world);
+      if (labelArrow) {
+        setSelection({ type: "element", id: labelArrow.id });
+        beginInteraction({
+          kind: "move-label",
+          pointerId: event.pointerId,
+          id: labelArrow.id,
+          start: world,
+          snapshot: cloneScene(current),
+          changed: false,
+        });
+        return;
+      }
+    }
     if (tool === "pen") {
       const id = uid();
       const point: Point = {
@@ -1481,7 +1857,7 @@ export default function DrawingCanvas({
       });
       return;
     }
-    if (tool === "rect" || tool === "ellipse" || tool === "diamond" || tool === "sticky") {
+    if (isBoardShapeTool(tool)) {
       const elementId = uid();
       beginInteraction({
         kind: "draw-shape",
@@ -1527,28 +1903,34 @@ export default function DrawingCanvas({
     }
 
     const hit = hitTestElement(current.elements, world);
-    if (!hit) {
-      setSelection(null);
+    if (hit) {
+      setSelection({ type: "element", id: hit.id });
+      beginInteraction({
+        kind: "move",
+        pointerId: event.pointerId,
+        id: hit.id,
+        start: world,
+        original: hit,
+        snapshot: cloneScene(current),
+        changed: false,
+      });
       return;
     }
-    setSelection({ type: "element", id: hit.id });
-    beginInteraction({
-      kind: "move",
-      pointerId: event.pointerId,
-      id: hit.id,
-      start: world,
-      original: hit,
-      snapshot: cloneScene(current),
-      changed: false,
-    });
+    if (showMindmap) {
+      const nodeHit = hitTestMindmap(mindmapLayout, world);
+      if (nodeHit) {
+        setSelection({ type: "node", id: nodeHit.id });
+        return;
+      }
+    }
+    setSelection(null);
   };
 
   const handleStagePointerMove = (
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
     if (interactionRef.current || editingRef.current) return;
-    if (sceneRef.current.kind !== "board") return;
-    if (tool === "hand" || spaceHeld) {
+    if (tool === "hand" || spaceHeld || (tool !== "select" && tool !== "arrow")) {
       updateConnectionHint(null);
       return;
     }
@@ -1568,20 +1950,23 @@ export default function DrawingCanvas({
   };
 
   const handleStageDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (inline) event.stopPropagation();
     const world = toWorld(event.clientX, event.clientY);
-    if (activeKind === "mindmap") {
-      const hit = hitTestMindmap(mindmapLayout, world);
-      if (hit) {
-        startEditing("node", hit.id, cloneScene(sceneRef.current));
-      }
-      return;
-    }
     const hit = hitTestElement(sceneRef.current.elements, world);
     if (
       hit &&
-      (hit.type === "shape" || hit.type === "text")
+      (hit.type === "shape" ||
+        hit.type === "text" ||
+        hit.type === "arrow")
     ) {
       startEditing("element", hit.id, cloneScene(sceneRef.current));
+      return;
+    }
+    if (showMindmap) {
+      const nodeHit = hitTestMindmap(mindmapLayout, world);
+      if (nodeHit) {
+        startEditing("node", nodeHit.id, cloneScene(sceneRef.current));
+      }
     }
   };
 
@@ -1624,15 +2009,83 @@ export default function DrawingCanvas({
     const measure = () => {
       const width = stage.clientWidth;
       const height = stage.clientHeight;
+      setStageSize((current) =>
+        current.width === width && current.height === height
+          ? current
+          : { width, height },
+      );
       if (width < 10 || height < 10 || initializedViewportRef.current) return;
       initializedViewportRef.current = true;
-      setViewportState({ x: width / 2, y: height / 2, zoom: 1 });
+      if (getSceneBounds(sceneRef.current)) {
+        fitView();
+      } else {
+        setViewportState({ x: width / 2, y: height / 2, zoom: 1 });
+      }
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(stage);
     return () => observer.disconnect();
-  }, [setViewportState]);
+  }, [fitView, inline, setViewportState]);
+
+  useEffect(() => {
+    if (!inline) return;
+    if (initialSceneRaw === lastEmittedSceneRef.current) return;
+    const parsed = parseBoardScene(initialSceneRaw, initialKind, initialTitle);
+    if (JSON.stringify(parsed) === JSON.stringify(sceneRef.current)) return;
+    sceneRef.current = parsed;
+    setScene(parsed);
+    restoreSelectionForScene(parsed);
+    editingRef.current = null;
+    setEditing(null);
+  }, [
+    initialKind,
+    initialSceneRaw,
+    initialTitle,
+    inline,
+    restoreSelectionForScene,
+  ]);
+
+  useEffect(() => {
+    if (!onChange) return;
+    const signature = `${title}\u0000${JSON.stringify(scene)}`;
+    if (lastChangeSignatureRef.current === null) {
+      lastChangeSignatureRef.current = signature;
+      return;
+    }
+    if (lastChangeSignatureRef.current === signature) return;
+    const timer = window.setTimeout(() => {
+      lastChangeSignatureRef.current = signature;
+      const current = syncSceneBindings(sceneRef.current);
+      const sceneString = JSON.stringify(current);
+      lastEmittedSceneRef.current = sceneString;
+      onChange({
+        kind: sceneIncludesMindmap(current) ? "mindmap" : "board",
+        scene: sceneString,
+        svg: exportSceneSvg(svgRef.current, current, theme),
+        title: title.trim() || "未命名画布",
+      });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [onChange, scene, theme, title]);
+
+  useEffect(() => {
+    if (!resultGetterRef) return;
+    resultGetterRef.current = () => {
+      const current = syncSceneBindings(sceneRef.current);
+      const sceneString = JSON.stringify(current);
+      lastEmittedSceneRef.current = sceneString;
+      return {
+        kind: sceneIncludesMindmap(current) ? "mindmap" : "board",
+        scene: sceneString,
+        svg: exportSceneSvg(svgRef.current, current, theme),
+        title: title.trim() || "未命名画布",
+      };
+    };
+    return () => {
+      resultGetterRef.current = null;
+    };
+  }, [resultGetterRef, theme, title]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -1675,7 +2128,11 @@ export default function DrawingCanvas({
     const textarea = textareaRef.current;
     if (!textarea) return;
     textarea.focus();
-    if (editing.draft === "" || editing.draft === "新主题" || editing.draft === "子主题") {
+    if (
+      editing.draft === "" ||
+      editing.draft === "新建节点" ||
+      editing.draft === "中心主题"
+    ) {
       textarea.select();
     }
   }, [editing?.id, editing?.type]);
@@ -1715,6 +2172,10 @@ export default function DrawingCanvas({
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
+      if (inline) {
+        const active = document.activeElement;
+        if (!active || !shellRef.current?.contains(active)) return;
+      }
       const target = event.target as HTMLElement | null;
       const inField = Boolean(
         target &&
@@ -1727,7 +2188,11 @@ export default function DrawingCanvas({
           "button, a, select, [role='button'], [role='tab'], [role='radio'], [role='menuitem']",
         ),
       );
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+      if (
+        !inline &&
+        (event.ctrlKey || event.metaKey) &&
+        event.key.toLowerCase() === "s"
+      ) {
         event.preventDefault();
         event.stopPropagation();
         actionsRef.current.saveDrawing();
@@ -1751,7 +2216,9 @@ export default function DrawingCanvas({
         return;
       }
       if (event.key === "Escape") {
-        if (interactionRef.current) {
+        if (shapePickerOpen) {
+          setShapePickerOpen(false);
+        } else if (interactionRef.current) {
           interactionRef.current = null;
           updateDraft(null);
         } else if (selection) {
@@ -1763,7 +2230,7 @@ export default function DrawingCanvas({
         updateSnapGuides([]);
         return;
       }
-      if (sceneRef.current.kind === "mindmap") {
+      if (showMindmap && selection?.type === "node") {
         if (
           inControl &&
           (event.key === "Tab" || event.key === "Enter" || event.key === "F2")
@@ -1789,10 +2256,12 @@ export default function DrawingCanvas({
           );
           return;
         }
-      } else if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+      }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey) {
         const nextTool = boardShortcuts[event.key.toLowerCase()];
         if (nextTool) {
           event.preventDefault();
+          setShapePickerOpen(false);
           setTool(nextTool);
           return;
         }
@@ -1813,7 +2282,7 @@ export default function DrawingCanvas({
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [selection, tool]);
+  }, [inline, selection, shapePickerOpen, showMindmap, tool]);
 
   const selectedBoardElement = useMemo(() => {
     if (!selection || selection.type !== "element") return null;
@@ -1826,9 +2295,13 @@ export default function DrawingCanvas({
   );
 
   const visiblePortElements = useMemo(() => {
-    if (activeKind !== "board" || editing) return [];
+    if (editing) return [];
+    const connectionTool = tool === "select" || tool === "arrow";
+    if (!connectionTool && !connectionHint && draftElement?.type !== "arrow") {
+      return [];
+    }
     const ids = new Set<string>();
-    if (selection?.type === "element") ids.add(selection.id);
+    if (connectionTool && selection?.type === "element") ids.add(selection.id);
     if (connectionHint) ids.add(connectionHint.elementId);
     if (draftElement?.type === "arrow" && draftElement.startBinding) {
       ids.add(draftElement.startBinding.elementId);
@@ -1837,18 +2310,78 @@ export default function DrawingCanvas({
       (element) => element.type !== "arrow" && ids.has(element.id),
     );
   }, [
-    activeKind,
     connectionHint,
     draftElement,
     editing,
     scene.elements,
     selection,
+    tool,
   ]);
 
   const selectedMindNode = useMemo(() => {
     if (!selection || selection.type !== "node") return null;
     return mindmapLayout.get(selection.id) ?? null;
   }, [mindmapLayout, selection]);
+
+  const getStylePanelPlacement = useCallback(
+    (
+      bounds: Bounds | null,
+      panelWidth: number,
+      panelHeight: number,
+      belowOffset = 0,
+    ) => {
+      if (!bounds || stageSize.width < 10 || stageSize.height < 10) {
+        return null;
+      }
+      const margin = 10;
+      const gap = 10;
+      const minLeft = 68;
+      const screen = {
+        left: bounds.x * viewport.zoom + viewport.x,
+        top: bounds.y * viewport.zoom + viewport.y,
+        width: bounds.width * viewport.zoom,
+        height: bounds.height * viewport.zoom,
+      };
+      const maxLeft = Math.max(
+        minLeft,
+        stageSize.width - panelWidth - margin,
+      );
+      const left = Math.min(
+        Math.max(minLeft, screen.left + screen.width / 2 - panelWidth / 2),
+        maxLeft,
+      );
+      let top = screen.top + screen.height + gap + belowOffset;
+      if (top + panelHeight > stageSize.height - margin) {
+        top = screen.top - panelHeight - gap;
+      }
+      const maxTop = Math.max(margin, stageSize.height - panelHeight - margin);
+      top = Math.min(Math.max(margin, top), maxTop);
+      return { left, top };
+    },
+    [stageSize.height, stageSize.width, viewport.x, viewport.y, viewport.zoom],
+  );
+
+  const elementStylePanelPlacement = useMemo(
+    () => getStylePanelPlacement(selectedBoardBounds, 256, 110),
+    [getStylePanelPlacement, selectedBoardBounds],
+  );
+  const mindmapStylePanelPlacement = useMemo(
+    () =>
+      selectedMindNode
+        ? getStylePanelPlacement(
+            {
+              x: selectedMindNode.x,
+              y: selectedMindNode.y,
+              width: selectedMindNode.width,
+              height: selectedMindNode.height,
+            },
+            252,
+            104,
+            46,
+          )
+        : null,
+    [getStylePanelPlacement, selectedMindNode],
+  );
 
   const toScreenBounds = useCallback(
     (bounds: Bounds) => ({
@@ -1876,9 +2409,39 @@ export default function DrawingCanvas({
         top: box.top,
         width: Math.max(86, box.width),
         height: Math.max(42, box.height),
-        fontSize: `${Math.max(12, 15.5 * viewport.zoom)}px`,
-        fontWeight: 560,
-        padding: "7px 10px",
+        fontSize: `${Math.max(12, 14.5 * viewport.zoom)}px`,
+        fontWeight: 520,
+        padding: "5px 8px",
+        textAlign: "center",
+      };
+    }
+    if (
+      editing.type === "element" &&
+      activeEditingElement?.type === "arrow"
+    ) {
+      const bounds = getArrowLabelBounds(activeEditingElement);
+      if (!bounds) {
+        const point = getArrowLabelPoint(activeEditingElement);
+        return {
+          left: point.x * viewport.zoom + viewport.x - 60,
+          top: point.y * viewport.zoom + viewport.y - 16,
+          width: 120,
+          height: 32,
+          fontSize: `${Math.max(12, 12.5 * viewport.zoom)}px`,
+          fontWeight: 520,
+          padding: "4px 8px",
+          textAlign: "center",
+        };
+      }
+      const box = toScreenBounds(bounds);
+      return {
+        left: box.left,
+        top: box.top,
+        width: Math.max(84, box.width),
+        height: Math.max(30, box.height),
+        fontSize: `${Math.max(12, 12.5 * viewport.zoom)}px`,
+        fontWeight: 520,
+        padding: "4px 8px",
         textAlign: "center",
       };
     }
@@ -1897,14 +2460,14 @@ export default function DrawingCanvas({
           ? activeEditingElement.fontSize
           : isSticky
             ? 15.5
-            : 16;
+            : 15.5;
       return {
         left: box.left,
         top: box.top,
         width: Math.max(120, box.width),
         height: Math.max(42, box.height),
         fontSize: `${Math.max(12, fontSize * viewport.zoom)}px`,
-        fontWeight: 520,
+        fontWeight: 500,
         padding: isSticky ? `${12 * viewport.zoom}px` : `${8 * viewport.zoom}px`,
         textAlign:
           activeEditingElement.type === "text" || isSticky
@@ -1936,8 +2499,8 @@ export default function DrawingCanvas({
   }, [mindmapLayout, scene.mindmap.nodes]);
 
   const patternStyle = useMemo<CSSProperties>(() => {
-    const dotColor = isDark ? "rgba(185, 198, 191, 0.18)" : "rgba(63, 88, 75, 0.18)";
-    const step = 24 * viewport.zoom;
+    const dotColor = isDark ? "rgba(185, 198, 191, 0.16)" : "rgba(48, 52, 59, 0.13)";
+    const step = 22 * viewport.zoom;
     return {
       backgroundColor: isDark ? "#1d201f" : "#ffffff",
       backgroundImage: `radial-gradient(circle, ${dotColor} 1.1px, transparent 1.3px)`,
@@ -1951,58 +2514,40 @@ export default function DrawingCanvas({
       ? "is-panning"
       : tool === "hand" || spaceHeld
         ? "is-hand"
-        : activeKind === "mindmap"
-          ? "is-select"
-          : connectionHint?.port && tool === "select"
-            ? "is-port"
-            : `tool-${tool}`;
+        : connectionHint?.port && (tool === "select" || tool === "arrow")
+          ? "is-port"
+          : `tool-${tool}`;
+  const showElementStylePanel = Boolean(
+    tool === "pen" ||
+      isBoardShapeTool(tool) ||
+      tool === "text" ||
+      tool === "arrow" ||
+      selectedBoardElement,
+  );
 
   return (
-    <div className="drawing-canvas-shell board-editor">
-      <header className="drawing-canvas-bar">
+    <div
+      ref={shellRef}
+      className={`drawing-canvas-shell board-editor${inline ? " is-inline" : ""}`}
+      onPointerDown={
+        inline ? (event) => event.stopPropagation() : undefined
+      }
+    >
+      {!inline && (
+        <header className="drawing-canvas-bar">
         <div className="drawing-title-field">
           <span className="drawing-kind-badge">
-            {activeKind === "mindmap" ? (
-              <Network size={16} />
-            ) : (
-              <PenTool size={16} />
-            )}
+            <Shapes size={16} />
           </span>
           <input
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder={activeKind === "mindmap" ? "未命名脑图" : "未命名画板"}
+            placeholder="未命名画布"
             aria-label="绘图标题"
             spellCheck={false}
           />
         </div>
         <div className="drawing-canvas-actions">
-          <Segmented
-            className="drawing-kind-switch"
-            value={activeKind}
-            onChange={(value) => switchKind(value as DrawingKind)}
-            options={[
-              {
-                value: "board",
-                label: (
-                  <span className="drawing-kind-option">
-                    <PenTool size={14} />
-                    画板
-                  </span>
-                ),
-              },
-              {
-                value: "mindmap",
-                label: (
-                  <span className="drawing-kind-option">
-                    <Network size={14} />
-                    脑图
-                  </span>
-                ),
-              },
-            ]}
-          />
-          <span className="drawing-bar-divider" />
           <button
             type="button"
             className="drawing-icon-button"
@@ -2024,13 +2569,17 @@ export default function DrawingCanvas({
             <Redo2 size={16} />
           </button>
           <span className="drawing-bar-divider" />
-          <button type="button" className="button" onClick={onCancel}>
+          <button
+            type="button"
+            className="drawing-text-button"
+            onClick={onCancel}
+          >
             <X size={15} />
             取消
           </button>
           <button
             type="button"
-            className="button primary"
+            className="drawing-text-button primary"
             onClick={saveDrawing}
             disabled={saving}
           >
@@ -2038,13 +2587,15 @@ export default function DrawingCanvas({
             {saving ? "正在保存…" : "完成"}
           </button>
         </div>
-      </header>
+        </header>
+      )}
 
       <div className="drawing-body">
         <div
           ref={stageRef}
           className={`drawing-stage ${cursorClass}`}
           style={patternStyle}
+          tabIndex={-1}
           onPointerDown={handleStagePointerDown}
           onPointerMove={handleStagePointerMove}
           onPointerLeave={handleStagePointerLeave}
@@ -2056,19 +2607,7 @@ export default function DrawingCanvas({
               transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.zoom})`}
               style={{ pointerEvents: "none" }}
             >
-              {activeKind === "board" ? (
-                <>
-                  {scene.elements.map((element) => (
-                    <BoardElementView key={element.id} element={element} />
-                  ))}
-                  {draftElement && (
-                    <BoardElementView
-                      key={draftElement.id}
-                      element={draftElement}
-                    />
-                  )}
-                </>
-              ) : (
+              {showMindmap && (
                 <>
                   {connectors.map(({ id, parent, child }) => (
                     <MindmapConnector
@@ -2094,11 +2633,24 @@ export default function DrawingCanvas({
                     ))}
                 </>
               )}
+              {scene.elements.map((element) => (
+                <BoardElementView
+                  key={element.id}
+                  element={element}
+                  dark={isDark}
+                />
+              ))}
+              {draftElement && (
+                <BoardElementView
+                  key={draftElement.id}
+                  element={draftElement}
+                  dark={isDark}
+                />
+              )}
             </g>
           </svg>
 
-          {activeKind === "board" &&
-            selectedBoardElement &&
+          {selectedBoardElement &&
             selectedBoardBounds && (
               <div
                 className={`board-selection-frame ${
@@ -2126,8 +2678,7 @@ export default function DrawingCanvas({
               </div>
             )}
 
-          {activeKind === "board" &&
-            (snapGuides.length > 0 || visiblePortElements.length > 0) && (
+          {(snapGuides.length > 0 || visiblePortElements.length > 0) && (
               <div
                 className="board-live-overlay"
                 data-live-only
@@ -2188,7 +2739,7 @@ export default function DrawingCanvas({
               </div>
             )}
 
-          {activeKind === "mindmap" && selectedMindNode && (
+          {showMindmap && selectedMindNode && (
             <>
               <div
                 className="mindmap-selection-ring"
@@ -2291,9 +2842,13 @@ export default function DrawingCanvas({
                 if (event.key === "Escape") {
                   event.preventDefault();
                   cancelEditing();
+                  stageRef.current?.focus({ preventScroll: true });
                   return;
                 }
-                const singleLine = editing.type === "node";
+                const singleLine =
+                  editing.type === "node" ||
+                  (editing.type === "element" &&
+                    activeEditingElement?.type === "arrow");
                 if (
                   event.key === "Enter" &&
                   (singleLine
@@ -2302,258 +2857,252 @@ export default function DrawingCanvas({
                 ) {
                   event.preventDefault();
                   commitEditing(event.currentTarget.value);
+                  stageRef.current?.focus({ preventScroll: true });
                 }
               }}
             />
           )}
         </div>
 
-        {activeKind === "board" ? (
-          <>
-            <div
-              className="drawing-tool-rail board-tool-rail"
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <ToolButton
-                title="选择"
-                shortcut="V"
-                active={tool === "select"}
-                onClick={() => setTool("select")}
-              >
-                <MousePointer2 size={18} />
-              </ToolButton>
-              <ToolButton
-                title="抓手"
-                shortcut="H"
-                active={tool === "hand"}
-                onClick={() => setTool("hand")}
-              >
-                <Hand size={18} />
-              </ToolButton>
-              <span className="drawing-tool-divider" />
-              <ToolButton
-                title="自由画笔"
-                shortcut="P"
-                active={tool === "pen"}
-                onClick={() => setTool("pen")}
-              >
-                <PenTool size={18} />
-              </ToolButton>
-              <ToolButton
-                title="矩形"
-                shortcut="R"
-                active={tool === "rect"}
-                onClick={() => setTool("rect")}
-              >
-                <Square size={18} />
-              </ToolButton>
-              <ToolButton
-                title="椭圆"
-                shortcut="O"
-                active={tool === "ellipse"}
-                onClick={() => setTool("ellipse")}
-              >
-                <Circle size={18} />
-              </ToolButton>
-              <ToolButton
-                title="菱形"
-                shortcut="D"
-                active={tool === "diamond"}
-                onClick={() => setTool("diamond")}
-              >
-                <Diamond size={18} />
-              </ToolButton>
-              <ToolButton
-                title="便签"
-                shortcut="N"
-                active={tool === "sticky"}
-                onClick={() => setTool("sticky")}
-              >
-                <StickyNote size={18} />
-              </ToolButton>
-              <ToolButton
-                title="文本"
-                shortcut="T"
-                active={tool === "text"}
-                onClick={() => setTool("text")}
-              >
-                <Type size={18} />
-              </ToolButton>
-              <ToolButton
-                title="箭头连线"
-                shortcut="L"
-                active={tool === "arrow"}
-                onClick={() => setTool("arrow")}
-              >
-                <ArrowUpRight size={18} />
-              </ToolButton>
-              <span className="drawing-tool-divider" />
-              <ToolButton
-                title="删除所选"
-                shortcut="Delete"
-                disabled={!selection}
-                onClick={deleteSelection}
-              >
-                <Trash2 size={18} />
-              </ToolButton>
-            </div>
+        <div
+          className="drawing-tool-rail board-tool-rail"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <ToolButton
+            title="选择"
+            shortcut="V"
+            active={tool === "select"}
+            onClick={() => {
+              setShapePickerOpen(false);
+              setTool("select");
+            }}
+          >
+            <MousePointer2 size={18} />
+          </ToolButton>
+          <ToolButton
+            title="自由画笔"
+            shortcut="P"
+            active={tool === "pen"}
+            onClick={() => {
+              setShapePickerOpen(false);
+              setTool("pen");
+            }}
+          >
+            <PenTool size={18} />
+          </ToolButton>
+          <ToolButton
+            title="图形"
+            active={Boolean(activeShape) || shapePickerOpen}
+            onClick={() => setShapePickerOpen((open) => !open)}
+          >
+            {activeShape ? (
+              <ShapeGlyph shape={activeShape} size={19} />
+            ) : (
+              <Shapes size={18} />
+            )}
+          </ToolButton>
+          <ToolButton
+            title="便签"
+            shortcut="N"
+            active={tool === "sticky"}
+            onClick={() => {
+              setShapePickerOpen(false);
+              setTool("sticky");
+            }}
+          >
+            <StickyNote size={18} />
+          </ToolButton>
+          <ToolButton
+            title="文本"
+            shortcut="T"
+            active={tool === "text"}
+            onClick={() => {
+              setShapePickerOpen(false);
+              setTool("text");
+            }}
+          >
+            <Type size={18} />
+          </ToolButton>
+          <ToolButton
+            title="箭头连线"
+            shortcut="L"
+            active={tool === "arrow"}
+            onClick={() => {
+              setShapePickerOpen(false);
+              setTool("arrow");
+            }}
+          >
+            <ArrowUpRight size={18} />
+          </ToolButton>
+          <span className="drawing-tool-divider" />
+          <ToolButton
+            title="思维导图"
+            shortcut="Tab / Enter"
+            active={showMindmap && selection?.type === "node"}
+            onClick={activateMindmap}
+          >
+            <Network size={18} />
+          </ToolButton>
+          <span className="drawing-tool-divider" />
+          <ToolButton
+            title="删除所选"
+            shortcut="Delete"
+            disabled={!selection}
+            onClick={deleteSelection}
+          >
+            <Trash2 size={18} />
+          </ToolButton>
+        </div>
 
-            <div
-              className="drawing-style-panel"
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <div className="drawing-style-section">
-                <span className="drawing-style-label">描边</span>
-                <div className="drawing-swatches">
-                  {BOARD_STROKE_COLORS.map((color) => (
-                    <button
-                      key={color}
-                      type="button"
-                      className={`drawing-swatch ${
-                        strokeColor === color ? "active" : ""
-                      }`}
-                      style={{ background: color }}
-                      aria-label={`描边颜色 ${color}`}
-                      title={color}
-                      onClick={() => applyStrokeColor(color)}
-                    />
-                  ))}
-                </div>
-              </div>
-              <div className="drawing-style-section">
-                <span className="drawing-style-label">填充</span>
-                <div className="drawing-swatches fill">
-                  {BOARD_FILL_COLORS.map((color, index) => (
-                    <button
-                      key={color}
-                      type="button"
-                      className={`drawing-swatch ${
-                        fillColor === color ? "active" : ""
-                      } ${index === 0 ? "clear" : ""}`}
-                      style={{
-                        background:
-                          index === 0 ? "var(--bg-elevated)" : color,
-                      }}
-                      aria-label={index === 0 ? "无填充" : `填充颜色 ${index}`}
-                      title={index === 0 ? "无填充" : color}
-                      onClick={() => applyFillColor(color)}
-                    />
-                  ))}
-                </div>
-              </div>
-              <div className="drawing-style-section">
-                <span className="drawing-style-label">粗细</span>
-                <div className="drawing-widths">
-                  {[1.8, 3, 5].map((width) => (
-                    <button
-                      key={width}
-                      type="button"
-                      className={`drawing-width-button ${
-                        strokeWidth === width ? "active" : ""
-                      }`}
-                      onClick={() => applyStrokeWidth(width)}
-                      aria-label={`线条粗细 ${width}`}
-                      title={`${width}px`}
-                    >
-                      <span style={{ height: width }} />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            <div
-              className="drawing-tool-rail mindmap-tool-rail"
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <ToolButton
-                title="选择主题"
-                shortcut="V"
-                active={tool === "select"}
-                onClick={() => setTool("select")}
-              >
-                <MousePointer2 size={18} />
-              </ToolButton>
-              <ToolButton
-                title="抓手"
-                shortcut="H"
-                active={tool === "hand"}
-                onClick={() => setTool("hand")}
-              >
-                <Hand size={18} />
-              </ToolButton>
-              <span className="drawing-tool-divider" />
-              <ToolButton
-                title="添加子主题"
-                shortcut="Tab"
-                onClick={() => addMindNode("child")}
-              >
-                <Plus size={18} />
-              </ToolButton>
-              <ToolButton
-                title="添加同级主题"
-                shortcut="Enter"
-                onClick={() => addMindNode("sibling")}
-              >
-                <GitBranch size={18} />
-              </ToolButton>
-              <ToolButton
-                title="删除所选"
-                shortcut="Delete"
-                disabled={!selection || (selection.type === "node" && selection.id === scene.mindmap.rootId)}
-                onClick={deleteSelection}
-              >
-                <Trash2 size={18} />
-              </ToolButton>
-            </div>
-
-            <div
-              className="drawing-style-panel mindmap-style-panel"
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <span className="drawing-style-label">脑图配色</span>
-              <div className="mindmap-palettes">
-                {(Object.keys(MINDMAP_PALETTES) as MindmapPaletteId[]).map(
-                  (paletteId) => {
-                    const option = MINDMAP_PALETTES[paletteId];
-                    return (
-                      <button
-                        key={paletteId}
-                        type="button"
-                        className={`mindmap-palette-card ${
-                          scene.mindmap.palette === paletteId ? "active" : ""
-                        }`}
-                        onClick={() => setMindmapPalette(paletteId)}
-                        aria-label={option.label}
-                        title={option.label}
-                      >
-                        <span
-                          style={{ background: option.root }}
-                          className="mindmap-palette-root"
-                        />
-                        <span
-                          style={{ background: option.branches[0] }}
-                          className="mindmap-palette-branch first"
-                        />
-                        <span
-                          style={{ background: option.branches[1] }}
-                          className="mindmap-palette-branch second"
-                        />
-                      </button>
-                    );
-                  },
-                )}
-              </div>
-              <p className="mindmap-hint">
-                双击节点编辑 · Tab 子主题 · Enter 同级主题
-              </p>
-            </div>
-          </>
+        {shapePickerOpen && (
+          <ShapePicker
+            activeShape={activeShape}
+            tab={shapePickerTab}
+            onTabChange={setShapePickerTab}
+            onPick={(shape) => {
+              setTool(shape);
+              setShapePickerOpen(false);
+            }}
+          />
         )}
 
-        <div className="drawing-zoom-pill" onPointerDown={(e) => e.stopPropagation()}>
+        {showMindmap && selectedMindNode ? (
+          <div
+            className="drawing-style-panel mindmap-style-panel"
+            style={
+              mindmapStylePanelPlacement ?? { left: 68, bottom: 14 }
+            }
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <span className="drawing-style-label">配色</span>
+            <div className="mindmap-palettes">
+              {(Object.keys(MINDMAP_PALETTES) as MindmapPaletteId[]).map(
+                (paletteId) => {
+                  const option = MINDMAP_PALETTES[paletteId];
+                  return (
+                    <button
+                      key={paletteId}
+                      type="button"
+                      className={`mindmap-palette-card ${
+                        scene.mindmap.palette === paletteId ? "active" : ""
+                      }`}
+                      onClick={() => setMindmapPalette(paletteId)}
+                      aria-label={option.label}
+                      title={option.label}
+                    >
+                      <span
+                        style={{ background: option.root }}
+                        className="mindmap-palette-root"
+                      />
+                      <span
+                        style={{ background: option.branches[0] }}
+                        className="mindmap-palette-branch first"
+                      />
+                      <span
+                        style={{ background: option.branches[1] }}
+                        className="mindmap-palette-branch second"
+                      />
+                    </button>
+                  );
+                },
+              )}
+            </div>
+            <p className="mindmap-hint">Tab 子主题 · Enter 同级主题</p>
+          </div>
+        ) : showElementStylePanel ? (
+          <div
+            className="drawing-style-panel"
+            style={
+              elementStylePanelPlacement ?? { left: 68, bottom: 14 }
+            }
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="drawing-style-section">
+              <span className="drawing-style-label">描边</span>
+              <div className="drawing-swatches">
+                {BOARD_STROKE_COLORS.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    className={`drawing-swatch ${
+                      strokeColor === color ? "active" : ""
+                    }`}
+                    style={{ background: color }}
+                    aria-label={`描边颜色 ${color}`}
+                    title={color}
+                    onClick={() => applyStrokeColor(color)}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="drawing-style-section">
+              <span className="drawing-style-label">填充</span>
+              <div className="drawing-swatches fill">
+                {BOARD_FILL_COLORS.map((color, index) => (
+                  <button
+                    key={color}
+                    type="button"
+                    className={`drawing-swatch ${
+                      fillColor === color ? "active" : ""
+                    } ${index === 0 ? "clear" : ""}`}
+                    style={{
+                      background: index === 0 ? "var(--bg-elevated)" : color,
+                    }}
+                    aria-label={index === 0 ? "无填充" : `填充颜色 ${index}`}
+                    title={index === 0 ? "无填充" : color}
+                    onClick={() => applyFillColor(color)}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="drawing-style-section">
+              <span className="drawing-style-label">粗细</span>
+              <div className="drawing-widths">
+                {[1.8, 3, 5].map((width) => (
+                  <button
+                    key={width}
+                    type="button"
+                    className={`drawing-width-button ${
+                      strokeWidth === width ? "active" : ""
+                    }`}
+                    onClick={() => applyStrokeWidth(width)}
+                    aria-label={`线条粗细 ${width}`}
+                    title={`${width}px`}
+                  >
+                    <span style={{ height: width }} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        <div
+          className="drawing-zoom-pill drawing-view-pill"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className={tool === "hand" ? "active" : ""}
+            onClick={() => {
+              setShapePickerOpen(false);
+              setTool(tool === "hand" ? "select" : "hand");
+            }}
+            aria-label="抓手"
+            title="抓手 (H)"
+          >
+            <Hand size={15} />
+          </button>
+          <span className="drawing-zoom-divider" />
+          <button
+            type="button"
+            onClick={fitView}
+            aria-label="适应画布"
+            title="适应画布"
+          >
+            <Maximize2 size={15} />
+          </button>
+          <span className="drawing-zoom-divider" />
           <button
             type="button"
             onClick={() => zoomBy(0.86)}
@@ -2570,15 +3119,6 @@ export default function DrawingCanvas({
             title="放大"
           >
             <ZoomIn size={15} />
-          </button>
-          <span className="drawing-zoom-divider" />
-          <button
-            type="button"
-            onClick={fitView}
-            aria-label="适应画布"
-            title="适应画布"
-          >
-            <Maximize2 size={15} />
           </button>
         </div>
       </div>

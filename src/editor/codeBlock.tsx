@@ -18,6 +18,7 @@ import {
 import { Fragment } from "@tiptap/pm/model";
 import { Plugin, TextSelection } from "@tiptap/pm/state";
 import { common, createLowlight } from "lowlight";
+import { Select } from "antd";
 import dart from "highlight.js/lib/languages/dart";
 import dockerfile from "highlight.js/lib/languages/dockerfile";
 import powershell from "highlight.js/lib/languages/powershell";
@@ -32,7 +33,7 @@ import {
   Plus,
   TextWrap,
   X,
-} from "lucide-react";
+} from "../components/ui/icons";
 import { cn, uid } from "../lib/utils";
 import { registerPendingFlush } from "./bridge";
 import {
@@ -630,20 +631,22 @@ export function CodeBlockNodeView({
           </div>
 
           <div className="code-block-controls">
-            <label className="code-block-language">
+            <div className="code-block-language">
               <Braces size={13} />
-              <select
+              <Select
+                className="code-block-language-select"
+                size="small"
+                variant="borderless"
                 value={getCodeLanguageOption(language).value}
-                onChange={(event) => changeLanguage(event.target.value)}
+                popupMatchSelectWidth={false}
+                options={CODE_LANGUAGES.map((option) => ({
+                  value: option.value,
+                  label: option.label,
+                }))}
+                onChange={(value) => changeLanguage(value)}
                 aria-label="代码语言"
-              >
-                {CODE_LANGUAGES.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+              />
+            </div>
             <CodeBlockToolButton
               title={wrap ? "关闭自动换行" : "自动换行"}
               active={wrap}

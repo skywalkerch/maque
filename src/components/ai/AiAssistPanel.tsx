@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
+import { dockVariants } from "../../lib/motion";
 import {
   AlertCircle,
   Check,
@@ -11,7 +12,7 @@ import {
   Replace,
   Sparkles,
   X,
-} from "lucide-react";
+} from "../ui/icons";
 import { AI_ACTIONS, generateAiDraft, type AiActionId } from "../../lib/ai";
 import { markdownToHtml } from "../../lib/markdown";
 import { useAppStore } from "../../store/useAppStore";
@@ -170,10 +171,10 @@ export function AiAssistPanel({
           role="dialog"
           aria-modal="false"
           aria-label="AI 帮你写"
-          initial={{ opacity: 0, x: 28, scale: 0.985 }}
-          animate={{ opacity: 1, x: 0, scale: 1 }}
-          exit={{ opacity: 0, x: 22, scale: 0.985 }}
-          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+          variants={dockVariants}
+          initial="initial"
+          animate="animate"
+          exit="exit"
         >
           <header className="ai-panel-head">
             <div className="ai-panel-title">

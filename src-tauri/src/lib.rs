@@ -1,3 +1,5 @@
+mod agent;
+mod mcp_server;
 mod db;
 mod models;
 mod updater;
@@ -8,11 +10,15 @@ use models::{
     SearchResult, SnapshotInput, UpdateBookInput, UpdateDataTableInput, UpdateMemoInput,
 };
 use rusqlite::Connection;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Manager, State};
 
 struct AppState {
     db: Mutex<Connection>,
+    data_dir: PathBuf,
 }
 
 fn with_db<T, F>(state: &State<'_, AppState>, operation: F) -> Result<T, String>
@@ -211,6 +217,75 @@ fn write_text_file(path: String, contents: String) -> Result<(), String> {
     std::fs::write(target, contents).map_err(|err| format!("写入文件失败：{err}"))
 }
 
+fn agent_permissions(state: &State<'_, AppState>) -> Result<(String, bool), String> {
+    with_db(state, |conn| {
+        let settings = db::get_settings(conn)?;
+        let scope = settings
+            .get("agentFileScope")
+            .cloned()
+            .unwrap_or_else(|| "workspace".to_string());
+        let write_enabled = settings
+            .get("agentFileWrite")
+            .map(|value| value == "true")
+            .unwrap_or(false);
+        Ok((scope, write_enabled))
+    })
+}
+
+#[tauri::command]
+fn scan_agent_skills() -> Result<Vec<agent::AgentSkill>, String> {
+    agent::scan_agent_skills()
+}
+
+#[tauri::command]
+fn agent_list_directory(
+    state: State<'_, AppState>,
+    path: Option<String>,
+) -> Result<Vec<agent::AgentFsEntry>, String> {
+    let (scope, _) = agent_permissions(&state)?;
+    agent::list_directory(&state.data_dir, &scope, path.as_deref())
+}
+
+#[tauri::command]
+fn agent_read_file(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<agent::AgentFileContent, String> {
+    let (scope, _) = agent_permissions(&state)?;
+    agent::read_file(&state.data_dir, &scope, &path)
+}
+
+#[tauri::command]
+fn agent_write_file(
+    state: State<'_, AppState>,
+    path: String,
+    content: String,
+) -> Result<String, String> {
+    let (scope, write_enabled) = agent_permissions(&state)?;
+    agent::write_file(
+        &state.data_dir,
+        &scope,
+        write_enabled,
+        &path,
+        &content,
+    )
+}
+
+#[tauri::command]
+async fn mcp_stdio_exchange(
+    command: String,
+    args: Vec<String>,
+    env: BTreeMap<String, String>,
+    messages: Vec<Value>,
+    timeout_ms: Option<u64>,
+) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        agent::mcp_stdio_exchange(&command, &args, &env, &messages, timeout_ms)
+    })
+    .await
+    .map_err(|err| format!("MCP 本地进程任务失败：{err}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -229,8 +304,10 @@ pub fn run() {
                 .map_err(|err| std::io::Error::other(format!("初始化数据库失败：{err}")))?;
             app.manage(AppState {
                 db: Mutex::new(connection),
+                data_dir,
             });
             app.manage(updater::UpdaterState::default());
+            app.manage(mcp_server::McpBridgeState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -262,6 +339,14 @@ pub fn run() {
             set_setting,
             read_text_file,
             write_text_file,
+            scan_agent_skills,
+            agent_list_directory,
+            agent_read_file,
+            agent_write_file,
+            mcp_stdio_exchange,
+            mcp_server::outbound_mcp_restart,
+            mcp_server::outbound_mcp_status,
+            mcp_server::mcp_bridge_respond,
             updater::get_app_version,
             updater::check_update,
             updater::download_update,

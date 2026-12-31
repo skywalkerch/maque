@@ -41,7 +41,7 @@ const SEED_DOCUMENTS: SeedDocument[] = [
     starred: true,
     sortOrder: 0,
     markdown:
-      "# 欢迎使用麻雀文档\n\n**麻雀**是一款本地优先、完全离线可用的知识库应用。内容默认保存在本机 SQLite 数据库中，不依赖云端服务。\n\n> 💡 所有编辑都会防抖自动保存，并保留本地版本历史。中文输入法组合期间不会触发额外渲染或快捷键。\n\n## 你可以在这里做什么\n\n- [x] 创建知识库并整理多层级文档\n- [x] 使用富文本、表格、代码块和 Markdown 快捷输入\n- [x] 插入画板、脑图、Mermaid 图表与网页嵌入\n- [ ] 后续接入云端同步与多人协作\n\n## Markdown 与快捷键\n\n输入 `#`、`-`、`>` 和 ```` ``` ```` 即可使用 Markdown 输入规则。按 `Ctrl + K` 搜索，按 `Ctrl + /` 打开光标处功能面板，按 `Ctrl + S` 保存。\n\n> 好的工具应该让内容本身成为主角。\n",
+      "# 欢迎使用麻雀文档\n\n**麻雀**是一款本地优先、完全离线可用的知识库应用。内容默认保存在本机 SQLite 数据库中，不依赖云端服务。\n\n> 💡 所有编辑都会防抖自动保存，并保留本地版本历史。中文输入法组合期间不会触发额外渲染或快捷键。\n\n## 你可以在这里做什么\n\n- [x] 创建知识库并整理多层级文档\n- [x] 使用富文本、表格、代码块和 Markdown 快捷输入\n- [x] 插入画板、脑图、Mermaid 图表与网页嵌入\n- [ ] 使用模板快速创建文档、小记和数据表\n\n## Markdown 与快捷键\n\n输入 `#`、`-`、`>` 和 ```` ``` ```` 即可使用 Markdown 输入规则。按 `Ctrl + K` 搜索，按 `Ctrl + /` 打开光标处功能面板，按 `Ctrl + S` 保存。\n\n> 好的工具应该让内容本身成为主角。\n",
   },
   {
     id: "doc-prd",
@@ -52,7 +52,7 @@ const SEED_DOCUMENTS: SeedDocument[] = [
     starred: true,
     sortOrder: 10,
     markdown:
-      '# 麻雀桌面端产品需求文档\n\n本文定义麻雀桌面端第一阶段的离线能力、交互边界与验收标准。\n\n## 目标用户与场景\n\n- 需要离线沉淀个人或团队知识的用户\n- 关注中文输入体验和长文档编辑性能的用户\n- 需要图表、流程图和手绘图混合表达的场景\n\n## 第一阶段能力\n\n| 模块 | 能力 | 状态 |\n| --- | --- | --- |\n| 知识库 | 多知识库、文档树、收藏、回收站 | 本地可用 |\n| 编辑器 | 富文本、Markdown、版本历史 | 本地可用 |\n| 云同步 | 账号、协作、分享与发布 | 暂缓 |\n\n## 相关内容\n\n<div data-type="doc-reference" data-doc-id="doc-architecture" data-doc-title="技术架构与离线存储方案" data-doc-excerpt="桌面端采用 Tauri 2 + React + TypeScript，后端通过 Rust 管理 SQLite 数据库。" data-doc-book="研发文档" data-doc-updated-at="0"></div>\n\n<div data-type="memo-block" data-memo-id="memo-writing-principles" data-memo-title="写作时的三个提醒" data-memo-excerpt="先写清楚，再写漂亮。" data-memo-updated-at="0"></div>\n\n<div data-type="database-block" data-table-id="table-content-calendar" data-table-title="内容选题库" data-table-icon="database"></div>\n',
+      '# 麻雀桌面端产品需求文档\n\n本文定义麻雀桌面端第一阶段的离线能力、交互边界与验收标准。\n\n## 目标用户与场景\n\n- 需要离线沉淀个人或团队知识的用户\n- 关注中文输入体验和长文档编辑性能的用户\n- 需要图表、流程图和手绘图混合表达的场景\n\n## 第一阶段能力\n\n| 模块 | 能力 | 状态 |\n| --- | --- | --- |\n| 知识库 | 多知识库、文档树、收藏、回收站 | 本地可用 |\n| 编辑器 | 富文本、Markdown、版本历史 | 本地可用 |\n| 本地工具 | 画板、思维导图、图表与公式 | 本地可用 |\n\n## 相关内容\n\n<div data-type="doc-reference" data-doc-id="doc-architecture" data-doc-title="技术架构与离线存储方案" data-doc-excerpt="桌面端采用 Tauri 2 + React + TypeScript，后端通过 Rust 管理 SQLite 数据库。" data-doc-book="研发文档" data-doc-updated-at="0"></div>\n\n<div data-type="memo-block" data-memo-id="memo-writing-principles" data-memo-title="写作时的三个提醒" data-memo-excerpt="先写清楚，再写漂亮。" data-memo-updated-at="0"></div>\n\n<div data-type="database-block" data-table-id="table-content-calendar" data-table-title="内容选题库" data-table-icon="database"></div>\n',
   },
   {
     id: "doc-changelog",

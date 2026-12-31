@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AgentSkill,
   Book,
   BootstrapPayload,
   CreateDocumentInput,
@@ -11,6 +12,7 @@ import type {
   DocumentVersion,
   Memo,
   MoveDocumentInput,
+  OutboundMcpStatus,
   SaveDocumentInput,
   SearchResult,
   SnapshotInput,
@@ -160,6 +162,62 @@ export const api = {
     call<string>("read_text_file", { path }),
   writeTextFile: (path: string, contents: string) =>
     call<void>("write_text_file", { path, contents }),
+  scanAgentSkills: () => call<AgentSkill[]>("scan_agent_skills"),
+  agentListDirectory: (path?: string) =>
+    call<
+      Array<{
+        name: string;
+        path: string;
+        isDir: boolean;
+        size: number;
+        modifiedAt: number | null;
+      }>
+    >("agent_list_directory", { path: path ?? null }),
+  agentReadFile: (path: string) =>
+    call<{
+      path: string;
+      name: string;
+      mime: string;
+      size: number;
+      encoding: "text" | "base64";
+      content: string;
+    }>("agent_read_file", { path }),
+  agentWriteFile: (path: string, content: string) =>
+    call<string>("agent_write_file", { path, content }),
+  mcpStdioExchange: (input: {
+    command: string;
+    args: string[];
+    env: Record<string, string>;
+    messages: unknown[];
+    timeoutMs?: number;
+  }) =>
+    call<unknown[]>("mcp_stdio_exchange", {
+      command: input.command,
+      args: input.args,
+      env: input.env,
+      messages: input.messages,
+      timeoutMs: input.timeoutMs ?? 15000,
+    }),
+  outboundMcpRestart: (input: {
+    enabled: boolean;
+    port: number;
+    token: string;
+  }) =>
+    call<OutboundMcpStatus>("outbound_mcp_restart", {
+      enabled: input.enabled,
+      port: input.port,
+      token: input.token,
+    }),
+  outboundMcpStatus: (port?: number) =>
+    call<OutboundMcpStatus>("outbound_mcp_status", {
+      port: port ?? null,
+    }),
+  mcpBridgeRespond: (id: string, result: unknown, error?: string | null) =>
+    call<void>("mcp_bridge_respond", {
+      id,
+      result: result ?? null,
+      error: error ?? null,
+    }),
   getAppVersion: () => call<string>("get_app_version"),
   checkUpdate: (input: {
     source: UpdateDownloadSource;

@@ -15,7 +15,7 @@ import {
   Star,
   StickyNote,
   Trash2,
-} from "lucide-react";
+} from "./ui/icons";
 import {
   formatCount,
   formatDateTime,

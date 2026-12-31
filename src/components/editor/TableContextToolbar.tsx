@@ -19,7 +19,7 @@ import {
   Split,
   TableProperties,
   Trash2,
-} from "lucide-react";
+} from "../ui/icons";
 
 function TableAction({
   title,

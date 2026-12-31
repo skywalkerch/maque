@@ -13,7 +13,7 @@ import {
   Search,
   Star,
   Trash2,
-} from "lucide-react";
+} from "./ui/icons";
 import {
   formatCount,
   formatRelativeTime,

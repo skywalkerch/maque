@@ -9,7 +9,7 @@ import {
   LoaderCircle,
   RefreshCw,
   X,
-} from "lucide-react";
+} from "./components/ui/icons";
 import "./App.css";
 import { flushPendingEditors } from "./editor/bridge";
 import { isTauri } from "./lib/api";
@@ -24,8 +24,18 @@ import { DatabaseView } from "./components/DatabaseView";
 import { GraphView } from "./components/GraphView";
 import { OverlayHost } from "./components/Overlays";
 import { UpdateDialog } from "./components/UpdateDialog";
+import { AgentChatDock } from "./components/agent/AgentChatDock";
+import { McpHost } from "./components/agent/McpHost";
 import { getAntdTheme } from "./theme/antdTheme";
 import { ViewReadyContext } from "./lib/viewTransition";
+import { pageVariants, toastVariants } from "./lib/motion";
+import { AGENT_CHAT_TOGGLE_EVENT } from "./lib/agent/events";
+import { listSelectableModels } from "./lib/agent/providers";
+import {
+  matchesBinding,
+  resolveShortcuts,
+  type ShortcutActionId,
+} from "./lib/shortcuts";
 import type { UpdateDownloadProgress } from "./types";
 
 function ToastViewport() {
@@ -39,10 +49,10 @@ function ToastViewport() {
           className={`toast toast-${toast.tone}`}
           role="status"
           aria-live="polite"
-          initial={{ opacity: 0, y: 18, scale: 0.94 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 10, scale: 0.96 }}
-          transition={{ type: "spring", stiffness: 430, damping: 34, mass: 0.7 }}
+          variants={toastVariants}
+          initial="initial"
+          animate="animate"
+          exit="exit"
         >
           {toast.tone === "success" ? (
             <CheckCircle2 size={17} />
@@ -113,18 +123,10 @@ function InitializedApp() {
           <motion.div
             key={viewKey}
             className="app-view"
-            initial={{ opacity: 0 }}
-            animate={{
-              opacity: 1,
-              transition: {
-                duration: 0.17,
-                ease: [0.22, 1, 0.36, 1],
-              },
-            }}
-            exit={{
-              opacity: 0,
-              transition: { duration: 0.08, ease: [0.4, 0, 1, 1] },
-            }}
+            variants={pageVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
           >
             <ViewReadyContext.Provider value={viewReady}>
               {view}
@@ -134,6 +136,8 @@ function InitializedApp() {
       </main>
       <OverlayHost />
       <UpdateDialog />
+      <McpHost />
+      <AgentChatDock />
       <ToastViewport />
     </div>
   );
@@ -217,9 +221,13 @@ function App() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (!event.ctrlKey && !event.metaKey) return;
-      const key = event.key.toLowerCase();
+      if (
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.defaultPrevented
+      ) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       const inEditable = Boolean(
         target &&
@@ -228,24 +236,50 @@ function App() {
             target.isContentEditable),
       );
       const state = useAppStore.getState();
+      const shortcuts = resolveShortcuts(state.settings.shortcuts);
+      const matches = (id: keyof typeof shortcuts) =>
+        matchesBinding(event, shortcuts[id]);
 
-      if (key === "k") {
+      if (matches("toggleAgent")) {
+        event.preventDefault();
+        window.dispatchEvent(new CustomEvent(AGENT_CHAT_TOGGLE_EVENT));
+        return;
+      }
+      if (matches("search")) {
         event.preventDefault();
         if (state.overlay !== "search") state.setOverlay("search");
         return;
       }
-      if (key === "s") {
+      if (matches("save")) {
         event.preventDefault();
         void flushPendingEditors();
         return;
       }
+      if (!state.overlay) {
+        const models = listSelectableModels(state.settings.modelProviders);
+        for (let index = 0; index < 5; index += 1) {
+          const actionId = `model${index + 1}` as ShortcutActionId;
+          if (!matches(actionId)) continue;
+          const model = models[index];
+          if (!model) continue;
+          event.preventDefault();
+          void state.updateSetting("selectedModel", {
+            providerId: model.providerId,
+            modelId: model.modelId,
+          });
+          return;
+        }
+      }
       if (inEditable || state.overlay) return;
-      if (key === "n") {
+      if (matches("newDocument")) {
         event.preventDefault();
         state.setOverlay("templates");
-      } else if (key === "\\") {
+      } else if (matches("toggleSidebar")) {
         event.preventDefault();
         state.setSidebarCollapsed(!state.sidebarCollapsed);
+      } else if (matches("openSettings")) {
+        event.preventDefault();
+        state.setOverlay("settings");
       }
     };
     window.addEventListener("keydown", handleKeyDown);

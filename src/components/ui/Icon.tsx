@@ -112,10 +112,10 @@ import {
   Video,
   Workflow,
   X,
-  type LucideIcon,
-} from "lucide-react";
+  type IconComponent,
+} from "./icons";
 
-const ICONS: Record<string, LucideIcon> = {
+const ICONS: Record<string, IconComponent> = {
   alignCenter: AlignCenter,
   alignLeft: AlignLeft,
   alignRight: AlignRight,

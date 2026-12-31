@@ -30,7 +30,7 @@ import {
   SquareCode,
   Strikethrough,
   Underline,
-} from "lucide-react";
+} from "../ui/icons";
 import {
   htmlToMarkdown,
   markdownToHtml,

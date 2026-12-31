@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Modal as AntModal } from "antd";
-import { X } from "lucide-react";
+import { X } from "./icons";
 import { cn } from "../../lib/utils";
 
 export function Modal({

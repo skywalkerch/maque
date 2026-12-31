@@ -77,6 +77,29 @@ const ALLOWED_ATTRIBUTES = [
   "data-table-id",
   "data-table-title",
   "data-table-icon",
+  "data-summary",
+  "data-open",
+  "data-images",
+  "data-variant",
+  "data-month",
+  "data-events",
+  "data-date",
+  "data-question",
+  "data-options",
+  "data-records",
+  "data-salt",
+  "data-iv",
+  "data-cipher",
+  "data-hint",
+  "data-file-name",
+  "data-file-path",
+  "data-file-size",
+  "data-file-mime",
+  "data-file-data",
+  "data-columns",
+  "data-target-type",
+  "data-target-id",
+  "data-label",
 ];
 
 function encodeAttr(value: string) {
@@ -263,12 +286,12 @@ export function markdownToHtml(markdown: string) {
   source = chunks.join("\n");
   source = source.replace(/\$\$([\s\S]*?)\$\$/g, (_match, latex: string) => {
     return hold(
-      `<div data-type="math-block" data-latex="${encodeAttr(latex.trim())}"></div>`,
+      `<div data-type="math" data-latex="${encodeAttr(latex.trim())}"></div>`,
     );
   });
   source = source.replace(/\\\[([\s\S]*?)\\\]/g, (_match, latex: string) => {
     return hold(
-      `<div data-type="math-block" data-latex="${encodeAttr(latex.trim())}"></div>`,
+      `<div data-type="math" data-latex="${encodeAttr(latex.trim())}"></div>`,
     );
   });
   source = source.replace(/\\\((.+?)\\\)/g, (_match, latex: string) => {
@@ -428,6 +451,16 @@ function createTurndown() {
     },
   });
 
+  service.addRule("math", {
+    filter: (node) =>
+      node.nodeName === "DIV" &&
+      (node as HTMLElement).getAttribute("data-type") === "math",
+    replacement: (_content, node) => {
+      const latex = decodeAttr((node as HTMLElement).getAttribute("data-latex"));
+      return `\n\n$$\n${latex}\n$$\n\n`;
+    },
+  });
+
   service.addRule("mathInline", {
     filter: (node) =>
       node.nodeName === "SPAN" &&
@@ -494,6 +527,163 @@ function createTurndown() {
     },
   });
 
+  service.addRule("detailsBlock", {
+    filter: (node) =>
+      node.nodeName === "DIV" &&
+      (node as HTMLElement).getAttribute("data-type") === "details-block",
+    replacement: (_content, node) => {
+      const element = node as HTMLElement;
+      const summary =
+        decodeAttr(element.getAttribute("data-summary")) || "折叠内容";
+      const open = element.getAttribute("data-open") !== "false";
+      return `\n\n<div data-type="details-block" data-summary="${encodeAttr(
+        summary,
+      )}" data-open="${open}">${element.innerHTML}</div>\n\n`;
+    },
+  });
+
+  service.addRule("columnsBlock", {
+    filter: (node) =>
+      node.nodeName === "DIV" &&
+      (node as HTMLElement).getAttribute("data-type") === "columns-block",
+    replacement: (_content, node) =>
+      `\n\n<div data-type="columns-block">${(node as HTMLElement).innerHTML}</div>\n\n`,
+  });
+
+  service.addRule("galleryBlock", {
+    filter: (node) =>
+      node.nodeName === "DIV" &&
+      (node as HTMLElement).getAttribute("data-type") === "gallery-block",
+    replacement: (_content, node) => {
+      const element = node as HTMLElement;
+      const variant = element.getAttribute("data-variant") || "gallery";
+      const images = decodeAttr(element.getAttribute("data-images")) || "[]";
+      return `\n\n<div data-type="gallery-block" data-variant="${encodeAttr(
+        variant,
+      )}" data-images="${encodeAttr(images)}"></div>\n\n`;
+    },
+  });
+
+  service.addRule("calendarBlock", {
+    filter: (node) =>
+      node.nodeName === "DIV" &&
+      (node as HTMLElement).getAttribute("data-type") === "calendar-block",
+    replacement: (_content, node) => {
+      const element = node as HTMLElement;
+      const month = decodeAttr(element.getAttribute("data-month"));
+      const events = decodeAttr(element.getAttribute("data-events")) || "[]";
+      return `\n\n<div data-type="calendar-block" data-month="${encodeAttr(
+        month,
+      )}" data-events="${encodeAttr(events)}"></div>\n\n`;
+    },
+  });
+
+  service.addRule("pollBlock", {
+    filter: (node) =>
+      node.nodeName === "DIV" &&
+      (node as HTMLElement).getAttribute("data-type") === "poll-block",
+    replacement: (_content, node) => {
+      const element = node as HTMLElement;
+      const question = decodeAttr(element.getAttribute("data-question"));
+      const options = decodeAttr(element.getAttribute("data-options")) || "[]";
+      return `\n\n<div data-type="poll-block" data-question="${encodeAttr(
+        question,
+      )}" data-options="${encodeAttr(options)}"></div>\n\n`;
+    },
+  });
+
+  service.addRule("checkinBlock", {
+    filter: (node) =>
+      node.nodeName === "DIV" &&
+      (node as HTMLElement).getAttribute("data-type") === "checkin-block",
+    replacement: (_content, node) => {
+      const element = node as HTMLElement;
+      const title = decodeAttr(element.getAttribute("data-title"));
+      const records = decodeAttr(element.getAttribute("data-records")) || "[]";
+      return `\n\n<div data-type="checkin-block" data-title="${encodeAttr(
+        title,
+      )}" data-records="${encodeAttr(records)}"></div>\n\n`;
+    },
+  });
+
+  service.addRule("encryptedBlock", {
+    filter: (node) =>
+      node.nodeName === "DIV" &&
+      (node as HTMLElement).getAttribute("data-type") === "encrypted-block",
+    replacement: (_content, node) => {
+      const element = node as HTMLElement;
+      const salt = decodeAttr(element.getAttribute("data-salt"));
+      const iv = decodeAttr(element.getAttribute("data-iv"));
+      const cipher = decodeAttr(element.getAttribute("data-cipher"));
+      const hint = decodeAttr(element.getAttribute("data-hint"));
+      return `\n\n<div data-type="encrypted-block" data-salt="${encodeAttr(
+        salt,
+      )}" data-iv="${encodeAttr(iv)}" data-cipher="${encodeAttr(
+        cipher,
+      )}" data-hint="${encodeAttr(hint)}"></div>\n\n`;
+    },
+  });
+
+  service.addRule("fileBlock", {
+    filter: (node) =>
+      node.nodeName === "DIV" &&
+      (node as HTMLElement).getAttribute("data-type") === "file-block",
+    replacement: (_content, node) => {
+      const element = node as HTMLElement;
+      const name = decodeAttr(element.getAttribute("data-file-name"));
+      const path = decodeAttr(element.getAttribute("data-file-path"));
+      const size = element.getAttribute("data-file-size") || "0";
+      const mime = decodeAttr(element.getAttribute("data-file-mime"));
+      const data = decodeAttr(element.getAttribute("data-file-data"));
+      return `\n\n<div data-type="file-block" data-file-name="${encodeAttr(
+        name,
+      )}" data-file-path="${encodeAttr(path)}" data-file-size="${encodeAttr(
+        size,
+      )}" data-file-mime="${encodeAttr(mime)}" data-file-data="${encodeAttr(
+        data,
+      )}"></div>\n\n`;
+    },
+  });
+
+  service.addRule("kanbanBlock", {
+    filter: (node) =>
+      node.nodeName === "DIV" &&
+      (node as HTMLElement).getAttribute("data-type") === "kanban-block",
+    replacement: (_content, node) => {
+      const element = node as HTMLElement;
+      const columns = decodeAttr(element.getAttribute("data-columns")) || "[]";
+      return `\n\n<div data-type="kanban-block" data-columns="${encodeAttr(
+        columns,
+      )}"></div>\n\n`;
+    },
+  });
+
+  service.addRule("dateInline", {
+    filter: (node) =>
+      node.nodeName === "SPAN" &&
+      (node as HTMLElement).getAttribute("data-type") === "date-inline",
+    replacement: (_content, node) => {
+      const date = decodeAttr((node as HTMLElement).getAttribute("data-date"));
+      return `<span data-type="date-inline" data-date="${encodeAttr(date)}"></span>`;
+    },
+  });
+
+  service.addRule("mention", {
+    filter: (node) =>
+      node.nodeName === "SPAN" &&
+      (node as HTMLElement).getAttribute("data-type") === "mention",
+    replacement: (_content, node) => {
+      const element = node as HTMLElement;
+      const targetType =
+        element.getAttribute("data-target-type") === "memo" ? "memo" : "doc";
+      const targetId = decodeAttr(element.getAttribute("data-target-id"));
+      const label = decodeAttr(element.getAttribute("data-label"));
+      return `<span data-type="mention" data-target-type="${targetType}" data-target-id="${encodeAttr(
+        targetId,
+      )}" data-label="${encodeAttr(label)}"></span>`;
+    },
+  });
+
   service.addRule("multiTabCodeBlock", {
     filter: (node) =>
       node.nodeName === "DIV" &&
@@ -554,11 +744,23 @@ const CUSTOM_ATOM_TYPES = new Set([
   "embed",
   "drawing-block",
   "diagram-block",
+  "math",
   "math-block",
   "math-inline",
   "memo-block",
   "doc-reference",
   "database-block",
+  "details-block",
+  "columns-block",
+  "gallery-block",
+  "calendar-block",
+  "date-inline",
+  "poll-block",
+  "checkin-block",
+  "encrypted-block",
+  "file-block",
+  "kanban-block",
+  "mention",
   "code-block",
 ]);
 
@@ -636,7 +838,7 @@ export function looksLikeMarkdown(text: string) {
     /\[[^\]\n]+\]\([^)\n]+\)/,
     /^\s*-\s+\[[ xX]\]\s+\S/m,
     /^\$\$[\s\S]+\$\$/m,
-    /^\s*<(?:div|span)\b[^>]*\bdata-type=["'](?:embed|drawing-block|diagram-block|math-block|math-inline|memo-block|doc-reference|database-block|code-block)["']/m,
+    /^\s*<(?:div|span)\b[^>]*\bdata-type=["'](?:embed|drawing-block|diagram-block|math|math-block|math-inline|memo-block|doc-reference|database-block|details-block|columns-block|gallery-block|calendar-block|date-inline|poll-block|checkin-block|encrypted-block|file-block|kanban-block|mention|code-block)["']/m,
   ];
   return patterns.some((pattern) => pattern.test(text));
 }

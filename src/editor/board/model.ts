@@ -1,16 +1,30 @@
 import { uid } from "../../lib/utils";
 import type { DrawingKind } from "../bridge";
 
-export type BoardTool =
-  | "select"
-  | "hand"
-  | "pen"
+export type BoardShapeKind =
   | "rect"
+  | "roundRect"
   | "ellipse"
   | "diamond"
-  | "sticky"
-  | "text"
-  | "arrow";
+  | "parallelogram"
+  | "hexagon"
+  | "cylinder"
+  | "document"
+  | "sticky";
+
+export const BOARD_SHAPE_KINDS: readonly BoardShapeKind[] = [
+  "rect",
+  "roundRect",
+  "ellipse",
+  "diamond",
+  "parallelogram",
+  "hexagon",
+  "cylinder",
+  "document",
+  "sticky",
+];
+
+export type BoardTool = "select" | "hand" | "pen" | BoardShapeKind | "text" | "arrow";
 
 export interface Point {
   x: number;
@@ -45,7 +59,7 @@ export interface FreehandElement extends BaseElement {
 
 export interface ShapeElement extends BaseElement {
   type: "shape";
-  shape: "rect" | "ellipse" | "diamond" | "sticky";
+  shape: BoardShapeKind;
   x: number;
   y: number;
   width: number;
@@ -75,6 +89,8 @@ export interface ArrowElement extends BaseElement {
   endY: number;
   color: string;
   width: number;
+  text: string;
+  labelT: number;
   startBinding?: ArrowBinding;
   endBinding?: ArrowBinding;
 }
@@ -116,43 +132,43 @@ export interface MindmapPalette {
 
 export const MINDMAP_PALETTES: Record<MindmapPaletteId, MindmapPalette> = {
   fresh: {
-    label: "清新绿",
-    branches: ["#00a870", "#2b8aef", "#8e4ec6", "#ee9b17", "#e44f7f", "#0b9aa8"],
-    root: "#069d65",
-    rootText: "#ffffff",
-    line: "#9db3a9",
+    label: "默认",
+    branches: ["#8b5cf6", "#3b82f6", "#14b8a6", "#f59e0b", "#ec4899", "#06b6d4"],
+    root: "#f1f3f5",
+    rootText: "#30343b",
+    line: "#cbd5e1",
   },
   ocean: {
-    label: "海洋蓝",
-    branches: ["#1976d2", "#0097a7", "#5c6bc0", "#26a69a", "#42a5f5", "#7e57c2"],
-    root: "#1565c0",
-    rootText: "#ffffff",
-    line: "#9db2c8",
+    label: "海蓝",
+    branches: ["#2563eb", "#0ea5e9", "#0d9488", "#4f46e5", "#0284c7", "#6366f1"],
+    root: "#eff6ff",
+    rootText: "#1e3a5f",
+    line: "#bfdbfe",
   },
   berry: {
-    label: "莓果紫",
-    branches: ["#8e4ec6", "#d6409f", "#5b5bd6", "#e54666", "#0090ff", "#ab4aba"],
-    root: "#7c3aed",
-    rootText: "#ffffff",
-    line: "#b9a7c9",
+    label: "紫藤",
+    branches: ["#7c3aed", "#c026d3", "#6366f1", "#db2777", "#8b5cf6", "#a855f7"],
+    root: "#f5f3ff",
+    rootText: "#3b2a5f",
+    line: "#ddd6fe",
   },
   sunset: {
-    label: "暖日落",
-    branches: ["#ea580c", "#e11d48", "#d97706", "#db2777", "#ca8a04", "#dc2626"],
-    root: "#e4572e",
-    rootText: "#ffffff",
-    line: "#cdb4a5",
+    label: "暖橙",
+    branches: ["#ea580c", "#e11d48", "#d97706", "#db2777", "#ca8a04", "#f97316"],
+    root: "#fff7ed",
+    rootText: "#5a3b20",
+    line: "#fed7aa",
   },
 };
 
 export const BOARD_STROKE_COLORS = [
-  "#26312d",
-  "#00a870",
-  "#2b8aef",
-  "#8e4ec6",
-  "#e5484d",
-  "#ee9b17",
-  "#e44f7f",
+  "#30343b",
+  "#3b82f6",
+  "#8b5cf6",
+  "#14b8a6",
+  "#ef4444",
+  "#f59e0b",
+  "#ec4899",
 ];
 
 export const BOARD_FILL_COLORS = [
@@ -253,9 +269,8 @@ function normalizeElement(value: unknown): BoardElement | null {
     };
   }
   if (value.type === "shape") {
-    const shapes = ["rect", "ellipse", "diamond", "sticky"] as const;
-    const shape = shapes.includes(value.shape as (typeof shapes)[number])
-      ? (value.shape as (typeof shapes)[number])
+    const shape = BOARD_SHAPE_KINDS.includes(value.shape as BoardShapeKind)
+      ? (value.shape as BoardShapeKind)
       : "rect";
     return {
       id: value.id,
@@ -287,6 +302,7 @@ function normalizeElement(value: unknown): BoardElement | null {
   if (value.type === "arrow") {
     const startBinding = normalizeBinding(value.startBinding);
     const endBinding = normalizeBinding(value.endBinding);
+    const rawLabelT = Number(value.labelT);
     return {
       id: value.id,
       type: "arrow",
@@ -296,6 +312,10 @@ function normalizeElement(value: unknown): BoardElement | null {
       endY: Number(value.endY) || 0,
       color: String(value.color || "#26312d"),
       width: Math.max(1, Number(value.width) || 2.5),
+      text: String(value.text ?? ""),
+      labelT: Number.isFinite(rawLabelT)
+        ? Math.min(0.96, Math.max(0.04, rawLabelT))
+        : 0.5,
       ...(startBinding ? { startBinding } : {}),
       ...(endBinding ? { endBinding } : {}),
     };
@@ -410,6 +430,8 @@ function migrateLegacyDrawingScene(value: Record<string, unknown>): BoardScene {
           endY: originY + points[points.length - 1][1],
           color: stroke,
           width: Math.max(1.5, Number(raw.strokeWidth) || 2.5),
+          text: "",
+          labelT: 0.5,
         });
       }
       continue;
@@ -635,9 +657,59 @@ export function translateElement(
       endY: element.endY + dy,
       color: element.color,
       width: element.width,
+      text: element.text,
+      labelT: element.labelT,
     };
   }
   return { ...element, x: element.x + dx, y: element.y + dy };
+}
+
+export function getArrowLabelPoint(element: ArrowElement): Point {
+  const t = Math.min(0.96, Math.max(0.04, element.labelT ?? 0.5));
+  return {
+    x: element.startX + (element.endX - element.startX) * t,
+    y: element.startY + (element.endY - element.startY) * t,
+  };
+}
+
+export function getArrowLabelBounds(
+  element: ArrowElement,
+): Bounds | null {
+  if (!element.text.trim()) return null;
+  const point = getArrowLabelPoint(element);
+  let textWidth = 0;
+  for (const char of element.text) {
+    textWidth += /[\u3400-\u9fff]/.test(char) ? 14 : 8.2;
+  }
+  const width = Math.min(220, Math.max(30, textWidth + 18));
+  const height = 26;
+  return {
+    x: point.x - width / 2,
+    y: point.y - height / 2,
+    width,
+    height,
+  };
+}
+
+export function findArrowLabelAt(
+  elements: BoardElement[],
+  point: Point,
+): ArrowElement | null {
+  for (let index = elements.length - 1; index >= 0; index -= 1) {
+    const element = elements[index];
+    if (element.type !== "arrow") continue;
+    const bounds = getArrowLabelBounds(element);
+    if (!bounds) continue;
+    if (
+      point.x >= bounds.x &&
+      point.x <= bounds.x + bounds.width &&
+      point.y >= bounds.y &&
+      point.y <= bounds.y + bounds.height
+    ) {
+      return element;
+    }
+  }
+  return null;
 }
 
 export function resizeElement(
@@ -703,6 +775,16 @@ export function hitTestElement(
       continue;
     }
     if (element.type === "arrow") {
+      const labelBounds = getArrowLabelBounds(element);
+      if (
+        labelBounds &&
+        point.x >= labelBounds.x &&
+        point.x <= labelBounds.x + labelBounds.width &&
+        point.y >= labelBounds.y &&
+        point.y <= labelBounds.y + labelBounds.height
+      ) {
+        return element;
+      }
       const dx = element.endX - element.startX;
       const dy = element.endY - element.startY;
       const lengthSquared = dx * dx + dy * dy || 1;
@@ -765,7 +847,7 @@ function measureNodeText(text: string) {
     }
     return Math.max(max, width);
   }, 0);
-  return Math.min(236, Math.max(104, longest + 40));
+  return Math.min(244, Math.max(96, longest + 44));
 }
 
 export function layoutMindmap(mindmap: MindmapData): MindmapLayout {
@@ -774,8 +856,8 @@ export function layoutMindmap(mindmap: MindmapData): MindmapLayout {
   const root = nodes.find((node) => node.id === mindmap.rootId) ?? nodes[0];
   if (!root) return layout;
   const children = collectChildren(nodes);
-  const rootWidth = Math.min(230, Math.max(126, measureNodeText(root.text) + 20));
-  const rootHeight = 54;
+  const rootWidth = Math.min(240, Math.max(132, measureNodeText(root.text) + 28));
+  const rootHeight = 46;
   layout.set(root.id, {
     id: root.id,
     parentId: null,
@@ -792,16 +874,15 @@ export function layoutMindmap(mindmap: MindmapData): MindmapLayout {
   const topLevel = children.get(root.id) ?? [];
   if (!topLevel.length) return layout;
 
-  const rightTop = topLevel.filter((_, index) => index % 2 === 0);
-  const leftTop = topLevel.filter((_, index) => index % 2 === 1);
   const branchIndex = new Map<string, number>();
   topLevel.forEach((node, index) => branchIndex.set(node.id, index));
 
-  const gapX = 58;
-  const gapY = 16;
+  const gapX = 46;
+  const gapY = 18;
+  const nodeHeight = 40;
 
   function subtreeHeight(node: MindmapNode): number {
-    const ownHeight = 42;
+    const ownHeight = nodeHeight;
     const nodeChildren = children.get(node.id) ?? [];
     if (!nodeChildren.length) return ownHeight + gapY;
     const total = nodeChildren.reduce(
@@ -820,13 +901,13 @@ export function layoutMindmap(mindmap: MindmapData): MindmapLayout {
     verticalStart: number,
   ) {
     const height = subtreeHeight(node);
-    const width = measureNodeText(node.text) + 34;
+    const width = Math.min(250, Math.max(92, measureNodeText(node.text)));
     const centerY = verticalStart + height / 2;
     const x =
       side === 1
         ? parentLayout.x + parentLayout.width + gapX
         : parentLayout.x - gapX - width;
-    const y = centerY - 21;
+    const y = centerY - nodeHeight / 2;
     layout.set(node.id, {
       id: node.id,
       parentId: node.parentId,
@@ -837,7 +918,7 @@ export function layoutMindmap(mindmap: MindmapData): MindmapLayout {
       x,
       y,
       width,
-      height: 42,
+      height: nodeHeight,
     });
     const nodeChildren = children.get(node.id) ?? [];
     let cursor = verticalStart;
@@ -872,8 +953,7 @@ export function layoutMindmap(mindmap: MindmapData): MindmapLayout {
     }
   };
 
-  placeSide(rightTop, 1);
-  placeSide(leftTop, -1);
+  placeSide(topLevel, 1);
   return layout;
 }
 
@@ -898,13 +978,16 @@ export function hitTestMindmap(
   return result;
 }
 
+export function sceneIncludesMindmap(scene: BoardScene) {
+  return scene.kind === "mindmap" || scene.mindmap.nodes.length > 1;
+}
+
 export function getSceneBounds(scene: BoardScene): Bounds | null {
   const boxes: Bounds[] = [];
-  if (scene.kind === "board") {
-    for (const element of scene.elements) {
-      boxes.push(getElementBounds(element));
-    }
-  } else {
+  for (const element of scene.elements) {
+    boxes.push(getElementBounds(element));
+  }
+  if (sceneIncludesMindmap(scene)) {
     const layout = layoutMindmap(scene.mindmap);
     for (const node of layout.values()) {
       boxes.push({

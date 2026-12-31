@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
+import { TWEEN_EXIT, TWEEN_FAST } from "../lib/motion";
 import {
   BookPlus,
   ChevronDown,
@@ -17,7 +18,7 @@ import {
   Star,
   StickyNote,
   Trash2,
-} from "lucide-react";
+} from "./ui/icons";
 import { useAppStore } from "../store/useAppStore";
 import type { DocumentSummary } from "../types";
 import { cn } from "../lib/utils";
@@ -280,9 +281,8 @@ export function Sidebar() {
             key="rail"
             className="sidebar-motion-layer"
             initial={{ opacity: 0, x: -4 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -3 }}
-            transition={{ duration: 0.13, ease: [0.16, 1, 0.3, 1] }}
+            animate={{ opacity: 1, x: 0, transition: TWEEN_FAST }}
+            exit={{ opacity: 0, x: -3, transition: TWEEN_EXIT }}
           >
             <MiniRailContent />
           </motion.div>
@@ -291,9 +291,8 @@ export function Sidebar() {
             key="full"
             className="sidebar-full-inner"
             initial={{ opacity: 0, x: 4 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 3 }}
-            transition={{ duration: 0.13, ease: [0.16, 1, 0.3, 1] }}
+            animate={{ opacity: 1, x: 0, transition: TWEEN_FAST }}
+            exit={{ opacity: 0, x: 3, transition: TWEEN_EXIT }}
           >
       <div className="sidebar-top">
         <div className="workspace-identity">

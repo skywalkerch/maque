@@ -30,8 +30,8 @@ import {
   StickyNote,
   Sun,
   Table2,
-} from "lucide-react";
-import { Slider, Switch } from "antd";
+} from "./ui/icons";
+import { Select, Slider, Switch } from "antd";
 import { api } from "../lib/api";
 import {
   markdownToHtml,
@@ -62,6 +62,12 @@ import { FONT_FAMILIES } from "../theme/appearance";
 import { AppIcon, BOOK_COLORS, BOOK_ICON_CHOICES } from "./ui/Icon";
 import { ConfirmDialog, Modal } from "./ui/Modal";
 import { cn } from "../lib/utils";
+import {
+  AgentSettingsPanel,
+  OutboundMcpPanel,
+} from "./settings/AgentSettingsPanel";
+import { AGENT_SETTINGS_OPEN_EVENT } from "../lib/agent/events";
+import { ShortcutsPanel } from "./settings/ShortcutsPanel";
 
 function HighlightText({ text, query }: { text: string; query: string }) {
   const needle = query.trim();
@@ -683,16 +689,17 @@ function TemplateModal({ onClose }: { onClose: () => void }) {
           {kind === "document" ? (
             <label className="footer-select">
               <span>创建到</span>
-              <select
+              <Select
+                className="footer-select-input"
+                size="small"
                 value={bookId}
-                onChange={(event) => setBookId(event.target.value)}
-              >
-                {books.map((book) => (
-                  <option key={book.id} value={book.id}>
-                    {book.name}
-                  </option>
-                ))}
-              </select>
+                popupMatchSelectWidth={false}
+                options={books.map((book) => ({
+                  value: book.id,
+                  label: book.name,
+                }))}
+                onChange={(value) => setBookId(value)}
+              />
             </label>
           ) : (
             <span className="footer-hint">
@@ -856,7 +863,22 @@ function SettingRow({
   );
 }
 
-function SettingsModal({ onClose }: { onClose: () => void }) {
+type SettingsTab =
+  | "appearance"
+  | "editor"
+  | "ai"
+  | "mcp"
+  | "shortcuts"
+  | "update"
+  | "about";
+
+function SettingsModal({
+  onClose,
+  initialTab = "appearance",
+}: {
+  onClose: () => void;
+  initialTab?: SettingsTab;
+}) {
   const settings = useAppStore((state) => state.settings);
   const updateSetting = useAppStore((state) => state.updateSetting);
   const showToast = useAppStore((state) => state.showToast);
@@ -869,46 +891,18 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   );
   const checkForUpdates = useAppStore((state) => state.checkForUpdates);
   const openUpdateDialog = useAppStore((state) => state.openUpdateDialog);
-  const [tab, setTab] = useState<
-    "appearance" | "editor" | "ai" | "shortcuts" | "update" | "about"
-  >("appearance");
-  const [aiBaseUrl, setAiBaseUrl] = useState(settings.aiBaseUrl);
-  const [aiModel, setAiModel] = useState(settings.aiModel);
-  const [aiApiKey, setAiApiKey] = useState(settings.aiApiKey);
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [updateCustomMirror, setUpdateCustomMirror] = useState(
     settings.updateCustomMirror,
   );
 
   useEffect(() => {
-    setAiBaseUrl(settings.aiBaseUrl);
-  }, [settings.aiBaseUrl]);
-
-  useEffect(() => {
-    setAiModel(settings.aiModel);
-  }, [settings.aiModel]);
-
-  useEffect(() => {
-    setAiApiKey(settings.aiApiKey);
-  }, [settings.aiApiKey]);
+    setTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     setUpdateCustomMirror(settings.updateCustomMirror);
   }, [settings.updateCustomMirror]);
-
-  const commitAiSettings = () => {
-    const nextBaseUrl = aiBaseUrl.trim() || DEFAULT_SETTINGS.aiBaseUrl;
-    const nextModel = aiModel.trim() || DEFAULT_SETTINGS.aiModel;
-    const nextApiKey = aiApiKey.trim();
-    if (nextBaseUrl !== settings.aiBaseUrl) {
-      void updateSetting("aiBaseUrl", nextBaseUrl);
-    }
-    if (nextModel !== settings.aiModel) {
-      void updateSetting("aiModel", nextModel);
-    }
-    if (nextApiKey !== settings.aiApiKey) {
-      void updateSetting("aiApiKey", nextApiKey);
-    }
-  };
 
   const commitUpdateSettings = async () => {
     const nextMirror = updateCustomMirror.trim();
@@ -918,7 +912,6 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   };
 
   const handleClose = () => {
-    commitAiSettings();
     void commitUpdateSettings();
     onClose();
   };
@@ -1010,7 +1003,15 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
             onClick={() => setTab("ai")}
           >
             <Sparkles size={15} />
-            AI 写作
+            Agent
+          </button>
+          <button
+            type="button"
+            className={cn(tab === "mcp" && "active")}
+            onClick={() => setTab("mcp")}
+          >
+            <Globe size={15} />
+            MCP 服务
           </button>
           <button
             type="button"
@@ -1210,93 +1211,15 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
           )}
 
           {tab === "ai" && (
-            <>
-              <h3>AI 写作服务</h3>
-              <div className="settings-note">
-                支持任意 OpenAI 兼容的 <code>/chat/completions</code>{" "}
-                接口。未填写 API Key 时会自动使用本地离线写作辅助，文档内容不会离开本机。
-              </div>
-              <label className="field ai-setting-field">
-                <span>接口地址（Base URL）</span>
-                <input
-                  value={aiBaseUrl}
-                  onChange={(event) => setAiBaseUrl(event.target.value)}
-                  onBlur={commitAiSettings}
-                  placeholder="https://api.openai.com/v1"
-                  spellCheck={false}
-                />
-                <small className="field-hint">
-                  会自动拼接 /chat/completions；也可以直接填写完整接口地址。
-                </small>
-              </label>
-              <label className="field ai-setting-field">
-                <span>模型名称</span>
-                <input
-                  value={aiModel}
-                  onChange={(event) => setAiModel(event.target.value)}
-                  onBlur={commitAiSettings}
-                  placeholder="gpt-4o-mini"
-                  spellCheck={false}
-                />
-              </label>
-              <label className="field ai-setting-field">
-                <span>API Key</span>
-                <input
-                  type="password"
-                  value={aiApiKey}
-                  onChange={(event) => setAiApiKey(event.target.value)}
-                  onBlur={commitAiSettings}
-                  placeholder="sk-..."
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-                <small className="field-hint">
-                  仅保存在本机 SQLite；调用失败时会自动降级为离线辅助。
-                </small>
-              </label>
-              <div className="settings-note">
-                离线可用动作：润色、精简、扩写、生成大纲、总结要点、提取待办与语气改写。配置接口后可获得更自然的续写与改写效果，也支持在面板里补充自定义写作要求。
-              </div>
-            </>
+            <AgentSettingsPanel />
+          )}
+
+          {tab === "mcp" && (
+            <OutboundMcpPanel />
           )}
 
           {tab === "shortcuts" && (
-            <>
-              <h3>全局快捷键</h3>
-              <div className="shortcut-list">
-                {[
-                  ["打开搜索", "Ctrl / ⌘ + K"],
-                  ["打开光标处功能面板", "Ctrl / ⌘ + /"],
-                  ["立即保存", "Ctrl / ⌘ + S"],
-                  ["新建文档", "Ctrl / ⌘ + N"],
-                  ["收起 / 展开侧栏", "Ctrl / ⌘ + \\"],
-                  ["加粗", "Ctrl / ⌘ + B"],
-                  ["斜体", "Ctrl / ⌘ + I"],
-                  ["下划线", "Ctrl / ⌘ + U"],
-                ].map(([label, keys]) => (
-                  <div key={label}>
-                    <span>{label}</span>
-                    <kbd>{keys}</kbd>
-                  </div>
-                ))}
-              </div>
-              <h3>Markdown 输入</h3>
-              <div className="shortcut-list">
-                {[
-                  ["一级至三级标题", "# / ## / ### + 空格"],
-                  ["无序 / 有序列表", "- / 1. + 空格"],
-                  ["任务列表", "[ ] + 空格"],
-                  ["引用 / 提示块", "> + 空格"],
-                  ["代码块", "``` + 语言名称"],
-                  ["分割线", "---"],
-                ].map(([label, keys]) => (
-                  <div key={label}>
-                    <span>{label}</span>
-                    <kbd>{keys}</kbd>
-                  </div>
-                ))}
-              </div>
-            </>
+            <ShortcutsPanel />
           )}
 
           {tab === "update" && (
@@ -1502,7 +1425,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
               <div className="settings-note">
-                暂缓的云端能力：账号登录、多端同步、分享发布、多人协作、评论通知与云端 AI 服务。
+                当前版本聚焦本地知识库体验，文档、小记、模板与数据表均保存在本机。
               </div>
             </div>
           )}
@@ -1871,11 +1794,34 @@ function CreateBookModal({ onClose }: { onClose: () => void }) {
 export function OverlayHost() {
   const overlay = useAppStore((state) => state.overlay);
   const setOverlay = useAppStore((state) => state.setOverlay);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const close = useCallback(() => setOverlay(null), [setOverlay]);
+  useEffect(() => {
+    const handleOpenSettings = (event: Event) => {
+      const detail = (event as CustomEvent<{ tab?: string }>).detail;
+      const requested = detail?.tab;
+      if (requested === "mcp") setSettingsTab("mcp");
+      else if (requested === "agent" || requested === "ai") setSettingsTab("ai");
+      else if (
+        requested === "appearance" ||
+        requested === "editor" ||
+        requested === "shortcuts" ||
+        requested === "update" ||
+        requested === "about"
+      ) {
+        setSettingsTab(requested);
+      }
+      setOverlay("settings");
+    };
+    window.addEventListener(AGENT_SETTINGS_OPEN_EVENT, handleOpenSettings);
+    return () =>
+      window.removeEventListener(AGENT_SETTINGS_OPEN_EVENT, handleOpenSettings);
+  }, [setOverlay]);
   if (!overlay) return null;
   if (overlay === "search") return <SearchModal onClose={close} />;
   if (overlay === "templates") return <TemplateModal onClose={close} />;
-  if (overlay === "settings") return <SettingsModal onClose={close} />;
+  if (overlay === "settings")
+    return <SettingsModal onClose={close} initialTab={settingsTab} />;
   if (overlay === "versions") return <VersionsModal onClose={close} />;
   if (overlay === "create-book") return <CreateBookModal onClose={close} />;
   return null;

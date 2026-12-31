@@ -8,7 +8,7 @@ import {
   Link2,
   Strikethrough,
   Underline,
-} from "lucide-react";
+} from "../ui/icons";
 import { cn } from "../../lib/utils";
 import { ColorControl } from "./ColorControl";
 
@@ -31,7 +31,9 @@ export function SelectionBubbleMenu({
         strike: current.isActive("strike"),
         code: current.isActive("code"),
         color: String(textStyle.color ?? ""),
+        textGradient: String(textStyle.textGradient ?? ""),
         highlight: String(highlight.color ?? ""),
+        highlightGradient: String(highlight.highlightGradient ?? ""),
         link: String(current.getAttributes("link").href ?? ""),
       };
     },
@@ -46,7 +48,13 @@ export function SelectionBubbleMenu({
         if (current.view.composing) return false;
         if (state.selection.empty) return false;
         if (current.isActive("codeBlock")) return false;
-        return !current.isActive("drawingBlock") && !current.isActive("embed");
+        return (
+          !current.isActive("drawingBlock") &&
+          !current.isActive("embed") &&
+          !current.isActive("math") &&
+          !current.isActive("mathBlock") &&
+          !current.isActive("mathInline")
+        );
       }}
       className="selection-bubble"
     >
@@ -98,23 +106,63 @@ export function SelectionBubbleMenu({
       <span className="bubble-divider" />
       <ColorControl
         type="text"
-        value={state.color}
+        value={state.textGradient || state.color}
         onSelect={(value) => {
           if (!value) {
-            editor.chain().focus().unsetColor().run();
+            editor
+              .chain()
+              .focus()
+              .setMark("textStyle", {
+                color: null,
+                textGradient: null,
+              })
+              .removeEmptyTextStyle()
+              .run();
+          } else if (value.includes("gradient")) {
+            editor
+              .chain()
+              .focus()
+              .setMark("textStyle", {
+                color: null,
+                textGradient: value,
+              })
+              .run();
           } else {
-            editor.chain().focus().setColor(value).run();
+            editor
+              .chain()
+              .focus()
+              .setMark("textStyle", {
+                color: value,
+                textGradient: null,
+              })
+              .run();
           }
         }}
       />
       <ColorControl
         type="highlight"
-        value={state.highlight}
+        value={state.highlightGradient || state.highlight}
         onSelect={(value) => {
           if (!value) {
             editor.chain().focus().unsetHighlight().run();
+          } else if (value.includes("gradient")) {
+            editor
+              .chain()
+              .focus()
+              .setMark("highlight", {
+                color: "#fadb14",
+                highlightGradient: value,
+              })
+              .run();
           } else {
-            editor.chain().focus().setHighlight({ color: value }).run();
+            editor
+              .chain()
+              .focus()
+              .setMark("highlight", {
+                color: value,
+                highlightGradient: null,
+              })
+              .run();
           }
         }}
       />

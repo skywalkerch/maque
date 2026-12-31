@@ -10,7 +10,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
-} from "lucide-react";
+} from "./ui/icons";
 import { openExternalUrl } from "../lib/desktop";
 import { useAppStore } from "../store/useAppStore";
 import { Modal } from "./ui/Modal";

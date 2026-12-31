@@ -645,6 +645,47 @@ export async function localInvoke<T>(
     case "write_text_file": {
       throw new Error("浏览器预览不支持直接访问本地文件");
     }
+    case "scan_agent_skills":
+      result = [];
+      break;
+    case "agent_list_directory": {
+      if (
+        !isMockUpdatePreview() ||
+        db.settings.agentFileScope === "system"
+      ) {
+        throw new Error("浏览器预览无法访问本地工作区，请在桌面应用中使用");
+      }
+      result = [];
+      break;
+    }
+    case "agent_read_file":
+    case "agent_write_file":
+    case "mcp_stdio_exchange": {
+      throw new Error("浏览器预览不支持本地 Agent 系统能力，请在桌面应用中使用");
+    }
+    case "outbound_mcp_restart": {
+      result = {
+        running: false,
+        port: Number(args.port) || 37821,
+        endpoint: `http://127.0.0.1:${Number(args.port) || 37821}/mcp`,
+        error: "浏览器预览不支持启动本地 MCP 服务，请在桌面应用中使用",
+      };
+      break;
+    }
+    case "outbound_mcp_status": {
+      const port = Number(args.port) || 37821;
+      result = {
+        running: false,
+        port,
+        endpoint: `http://127.0.0.1:${port}/mcp`,
+        error: null,
+      };
+      break;
+    }
+    case "mcp_bridge_respond": {
+      result = null;
+      break;
+    }
     case "get_app_version": {
       result = __MAQUE_VERSION__;
       break;

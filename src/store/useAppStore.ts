@@ -6,6 +6,8 @@ import {
   reconcileDocumentLinks,
 } from "../lib/links";
 import type {
+  AgentFileScope,
+  AgentReasoningLevel,
   Book,
   CreateDataTableInput,
   CreateDocumentInput,
@@ -20,6 +22,7 @@ import type {
   Navigation,
   OutlineItem,
   SaveStatus,
+  SelectedModelRef,
   UpdateBookInput,
   UpdateCheckStatus,
   UpdateDownloadProgress,
@@ -30,6 +33,13 @@ import type {
   UpdateMemoInput,
   Workspace,
 } from "../types";
+import {
+  createProviderFromLegacy,
+  parseMcpServers,
+  parseModelProviders,
+} from "../lib/agent/providers";
+import { normalizeReasoningLevel } from "../lib/agent/reasoning";
+import { parseShortcutOverrides } from "../lib/shortcuts";
 
 export type OverlayName =
   | "search"
@@ -45,6 +55,16 @@ export interface ToastMessage {
   tone: "default" | "success" | "error";
 }
 
+const REASONING_LEVELS: AgentReasoningLevel[] = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
 const DEFAULT_SETTINGS: EditorSettings = {
   theme: "light",
   fontFamily: "rounded",
@@ -57,6 +77,16 @@ const DEFAULT_SETTINGS: EditorSettings = {
   aiBaseUrl: "https://api.openai.com/v1",
   aiModel: "gpt-4o-mini",
   aiApiKey: "",
+  modelProviders: [createProviderFromLegacy({})],
+  selectedModel: null,
+  agentReasoning: "high",
+  shortcuts: {},
+  mcpServers: [],
+  agentFileScope: "workspace",
+  agentFileWrite: false,
+  outboundMcpEnabled: false,
+  outboundMcpPort: 37821,
+  outboundMcpToken: "",
   autoCheckUpdates: true,
   updateDownloadSource: "auto",
   updateCustomMirror: "",
@@ -79,6 +109,58 @@ function parseSettings(raw: Record<string, string>): EditorSettings {
     raw.updateDownloadSource === "auto"
       ? raw.updateDownloadSource
       : DEFAULT_SETTINGS.updateDownloadSource;
+  const aiBaseUrl = raw.aiBaseUrl?.trim() || DEFAULT_SETTINGS.aiBaseUrl;
+  const aiModel = raw.aiModel?.trim() || DEFAULT_SETTINGS.aiModel;
+  const aiApiKey = raw.aiApiKey ?? DEFAULT_SETTINGS.aiApiKey;
+  const modelProviders = parseModelProviders(raw.modelProviders, {
+    baseUrl: aiBaseUrl,
+    model: aiModel,
+    apiKey: aiApiKey,
+  });
+  let selectedModel: SelectedModelRef | null = null;
+  if (raw.selectedModel?.trim()) {
+    try {
+      const parsed = JSON.parse(raw.selectedModel) as Partial<SelectedModelRef>;
+      if (
+        typeof parsed.providerId === "string" &&
+        typeof parsed.modelId === "string"
+      ) {
+        const provider = modelProviders.find(
+          (item) => item.id === parsed.providerId,
+        );
+        if (provider?.models.includes(parsed.modelId)) {
+          selectedModel = {
+            providerId: parsed.providerId,
+            modelId: parsed.modelId,
+          };
+        }
+      }
+    } catch {
+      selectedModel = null;
+    }
+  }
+  if (!selectedModel) {
+    const provider =
+      modelProviders.find((item) => item.enabled && item.models.length) ??
+      modelProviders[0];
+    selectedModel = provider?.models[0]
+      ? { providerId: provider.id, modelId: provider.models[0] }
+      : null;
+  }
+  const rawReasoning =
+    typeof raw.agentReasoning === "string" &&
+    REASONING_LEVELS.includes(raw.agentReasoning as AgentReasoningLevel)
+      ? raw.agentReasoning
+      : undefined;
+  const agentReasoning = normalizeReasoningLevel(
+    rawReasoning,
+    DEFAULT_SETTINGS.agentReasoning,
+  );
+  const shortcuts = parseShortcutOverrides(raw.shortcuts);
+  const mcpServers = parseMcpServers(raw.mcpServers);
+  const agentFileScope: AgentFileScope =
+    raw.agentFileScope === "system" ? "system" : "workspace";
+  const agentFileWrite = raw.agentFileWrite === "true";
   return {
     theme,
     fontFamily,
@@ -94,9 +176,26 @@ function parseSettings(raw: Record<string, string>): EditorSettings {
       raw.spellcheck === undefined
         ? DEFAULT_SETTINGS.spellcheck
         : raw.spellcheck === "true",
-    aiBaseUrl: raw.aiBaseUrl?.trim() || DEFAULT_SETTINGS.aiBaseUrl,
-    aiModel: raw.aiModel?.trim() || DEFAULT_SETTINGS.aiModel,
-    aiApiKey: raw.aiApiKey ?? DEFAULT_SETTINGS.aiApiKey,
+    aiBaseUrl,
+    aiModel,
+    aiApiKey,
+    modelProviders,
+    selectedModel,
+    agentReasoning,
+    shortcuts,
+    mcpServers,
+    agentFileScope,
+    agentFileWrite,
+    outboundMcpEnabled:
+      raw.outboundMcpEnabled === undefined
+        ? DEFAULT_SETTINGS.outboundMcpEnabled
+        : raw.outboundMcpEnabled === "true",
+    outboundMcpPort:
+      Number(raw.outboundMcpPort) >= 1024 && Number(raw.outboundMcpPort) <= 65535
+        ? Number(raw.outboundMcpPort)
+        : DEFAULT_SETTINGS.outboundMcpPort,
+    outboundMcpToken:
+      raw.outboundMcpToken?.trim() ?? DEFAULT_SETTINGS.outboundMcpToken,
     autoCheckUpdates:
       raw.autoCheckUpdates === undefined
         ? DEFAULT_SETTINGS.autoCheckUpdates
@@ -1192,7 +1291,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(key === "showOutline" ? { rightPanelOpen: Boolean(value) } : {}),
     }));
     try {
-      await api.setSetting(key, String(value));
+      await api.setSetting(
+        key,
+        typeof value === "string" ? value : JSON.stringify(value),
+      );
     } catch (error) {
       get().showToast(
         error instanceof Error ? error.message : String(error),

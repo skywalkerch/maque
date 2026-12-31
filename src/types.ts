@@ -217,6 +217,79 @@ export interface SnapshotInput {
 export type ThemeMode = "light" | "dark" | "system";
 export type FontFamilyId = "rounded" | "pingfang" | "system";
 export type UpdateDownloadSource = "auto" | "github" | "custom";
+export type ModelApiKind =
+  | "openai-completions"
+  | "anthropic-messages"
+  | "google-generative-ai";
+export type ModelProviderPreset =
+  | "openai"
+  | "anthropic"
+  | "google"
+  | "openrouter"
+  | "deepseek"
+  | "siliconflow"
+  | "ollama"
+  | "custom";
+export type AgentReasoningLevel =
+  | "off"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max";
+export type AgentFileScope = "workspace" | "system";
+
+export interface ProviderApiKey {
+  id: string;
+  label: string;
+  key: string;
+}
+
+export interface ModelProviderConfig {
+  id: string;
+  name: string;
+  preset: ModelProviderPreset;
+  api: ModelApiKind;
+  baseUrl: string;
+  enabled: boolean;
+  apiKeys: ProviderApiKey[];
+  activeKeyId: string | null;
+  models: string[];
+  fetchedAt?: number | null;
+}
+
+export interface SelectedModelRef {
+  providerId: string;
+  modelId: string;
+}
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: "http" | "stdio";
+  url: string;
+  command: string;
+  args: string[];
+  headers: Record<string, string>;
+  env: Record<string, string>;
+  enabled: boolean;
+}
+
+export interface AgentSkill {
+  id: string;
+  name: string;
+  description: string;
+  path: string;
+  content: string;
+}
+
+export interface OutboundMcpStatus {
+  running: boolean;
+  port: number;
+  endpoint: string;
+  error: string | null;
+}
 
 export interface EditorSettings {
   theme: ThemeMode;
@@ -230,6 +303,16 @@ export interface EditorSettings {
   aiBaseUrl: string;
   aiModel: string;
   aiApiKey: string;
+  modelProviders: ModelProviderConfig[];
+  selectedModel: SelectedModelRef | null;
+  agentReasoning: AgentReasoningLevel;
+  shortcuts: Record<string, string>;
+  mcpServers: McpServerConfig[];
+  agentFileScope: AgentFileScope;
+  agentFileWrite: boolean;
+  outboundMcpEnabled: boolean;
+  outboundMcpPort: number;
+  outboundMcpToken: string;
   autoCheckUpdates: boolean;
   updateDownloadSource: UpdateDownloadSource;
   updateCustomMirror: string;

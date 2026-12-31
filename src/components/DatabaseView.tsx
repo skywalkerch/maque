@@ -9,7 +9,9 @@ import type {
   ChangeEvent,
   KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { Popover, Select } from "antd";
+import { Checkbox, ColorPicker, DatePicker, Input, Popover, Select } from "antd";
+import dayjs from "dayjs";
+import { motion } from "motion/react";
 import {
   CalendarDays,
   Check,
@@ -33,7 +35,7 @@ import {
   Trash2,
   Type,
   X,
-} from "lucide-react";
+} from "./ui/icons";
 import { useAppStore } from "../store/useAppStore";
 import type {
   DataCellValue,
@@ -52,6 +54,7 @@ import {
 import { AppIcon } from "./ui/Icon";
 import { ConfirmDialog, Modal } from "./ui/Modal";
 import { useViewReady } from "../lib/viewTransition";
+import { revealVariants } from "../lib/motion";
 
 function DatabaseEditorSkeleton() {
   return (
@@ -387,12 +390,33 @@ function CellTextInput({
   const inputType =
     column.type === "number"
       ? "number"
-      : column.type === "date"
-        ? "date"
-        : column.type === "url"
-          ? "url"
-          : "text";
+      : column.type === "url"
+        ? "url"
+        : "text";
   return <input {...sharedProps} type={inputType} />;
+}
+
+function CellDateInput({
+  value,
+  onChange,
+}: {
+  value: DataCellValue | undefined;
+  onChange: (value: DataCellValue) => void;
+}) {
+  const text = value === undefined || value === null ? "" : String(value);
+  const parsed = text ? dayjs(text) : null;
+  return (
+    <DatePicker
+      className="db-cell-date"
+      variant="borderless"
+      size="small"
+      allowClear
+      format="YYYY-MM-DD"
+      placeholder="选择日期"
+      value={parsed && parsed.isValid() ? parsed : null}
+      onChange={(date) => onChange(date ? date.format("YYYY-MM-DD") : "")}
+    />
+  );
 }
 
 function CellMultiSelect({
@@ -460,16 +484,19 @@ function CellMultiSelect({
         <div className="db-multi-menu">
           {column.options.length ? (
             column.options.map((option) => (
-              <label key={option.id} className="db-multi-option">
-                <input
-                  type="checkbox"
-                  className="db-multi-native-checkbox"
+              <div
+                key={option.id}
+                className="db-multi-option"
+                onClick={() => toggle(option.id)}
+              >
+                <Checkbox
                   checked={selected.includes(option.id)}
+                  onClick={(event) => event.stopPropagation()}
                   onChange={() => toggle(option.id)}
                 />
                 <i style={{ backgroundColor: option.color }} />
                 <span>{option.label}</span>
-              </label>
+              </div>
             ))
           ) : (
             <span className="db-multi-empty">请先在字段设置中添加选项</span>
@@ -571,15 +598,17 @@ function CellControl({
 }) {
   if (column.type === "checkbox") {
     return (
-      <label className="db-cell-checkbox">
-        <input
-          type="checkbox"
-          checked={Boolean(value)}
-          onChange={(event) => onChange(event.target.checked)}
-        />
-        <span>{value ? "已完成" : ""}</span>
-      </label>
+      <Checkbox
+        className="db-cell-checkbox"
+        checked={Boolean(value)}
+        onChange={(event) => onChange(event.target.checked)}
+      >
+        {value ? "已完成" : ""}
+      </Checkbox>
     );
+  }
+  if (column.type === "date") {
+    return <CellDateInput value={value} onChange={onChange} />;
   }
   if (column.type === "select") {
     return <CellSelect column={column} value={value} onChange={onChange} />;
@@ -751,19 +780,21 @@ function FieldEditorDialog({
             <div className="db-option-editor-list">
               {options.map((option, index) => (
                 <div key={option.id} className="db-option-editor-row">
-                  <input
-                    type="color"
+                  <ColorPicker
+                    className="db-option-color"
+                    size="small"
                     value={option.color}
+                    disabledAlpha
+                    presets={[{ label: "推荐颜色", colors: OPTION_COLORS }]}
                     onChange={(event) =>
                       setOptions((items) =>
                         items.map((item) =>
                           item.id === option.id
-                            ? { ...item, color: event.target.value }
+                            ? { ...item, color: event.toHexString() }
                             : item,
                         ),
                       )
                     }
-                    aria-label="选项颜色"
                   />
                   <input
                     value={option.label}
@@ -1351,56 +1382,65 @@ function DatabaseEditor({
       <div className="db-context-bar">
         <div className="db-context-left">
           <div className="db-inline-search">
-            <Search size={14} />
-            <input
+            <Input
+              variant="borderless"
+              size="small"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="搜索记录"
               aria-label="搜索记录"
               spellCheck={false}
+              prefix={<Search size={14} />}
+              suffix={
+                search ? (
+                  <button
+                    type="button"
+                    className="db-inline-clear"
+                    onClick={() => setSearch("")}
+                    aria-label="清空搜索"
+                  >
+                    <X size={12} />
+                  </button>
+                ) : null
+              }
             />
-            {search && (
-              <button
-                type="button"
-                className="db-inline-clear"
-                onClick={() => setSearch("")}
-                aria-label="清空搜索"
-              >
-                <X size={12} />
-              </button>
-            )}
           </div>
           {filterableColumns.length > 0 && (
             <div className="db-filter-controls">
               <Filter size={14} />
-              <select
-                value={filterColumnId}
-                onChange={(event) => {
-                  setFilterColumnId(event.target.value);
+              <Select
+                className="db-filter-select"
+                size="small"
+                variant="borderless"
+                value={filterColumnId || undefined}
+                placeholder="筛选字段"
+                aria-label="筛选字段"
+                popupMatchSelectWidth={false}
+                options={filterableColumns.map((column) => ({
+                  value: column.id,
+                  label: column.name,
+                }))}
+                onChange={(next) => {
+                  setFilterColumnId(next ?? "");
                   setFilterValue("");
                 }}
-                aria-label="筛选字段"
-              >
-                <option value="">筛选字段</option>
-                {filterableColumns.map((column) => (
-                  <option key={column.id} value={column.id}>
-                    {column.name}
-                  </option>
-                ))}
-              </select>
+              />
               {filterColumn && (
-                <select
-                  value={filterValue}
-                  onChange={(event) => setFilterValue(event.target.value)}
+                <Select
+                  className="db-filter-select"
+                  size="small"
+                  variant="borderless"
+                  value={filterValue || undefined}
+                  placeholder="全部"
                   aria-label="筛选值"
-                >
-                  <option value="">全部</option>
-                  {filterColumn.options.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                  popupMatchSelectWidth={false}
+                  allowClear
+                  options={filterColumn.options.map((option) => ({
+                    value: option.id,
+                    label: option.label,
+                  }))}
+                  onChange={(next) => setFilterValue(next ?? "")}
+                />
               )}
               {(filterColumnId || filterValue) && (
                 <button
@@ -1419,19 +1459,20 @@ function DatabaseEditor({
         </div>
         <div className="db-context-right">
           {viewMode === "kanban" && selectColumns.length > 0 && (
-            <label className="db-group-select">
+            <div className="db-group-select">
               <span>分组</span>
-              <select
-                value={groupColumn?.id ?? ""}
-                onChange={(event) => setGroupColumnId(event.target.value)}
-              >
-                {selectColumns.map((column) => (
-                  <option key={column.id} value={column.id}>
-                    {column.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <Select
+                className="db-group-select-input"
+                size="small"
+                value={groupColumn?.id ?? undefined}
+                popupMatchSelectWidth={false}
+                options={selectColumns.map((column) => ({
+                  value: column.id,
+                  label: column.name,
+                }))}
+                onChange={(next) => setGroupColumnId(next ?? "")}
+              />
+            </div>
           )}
           <button
             type="button"
@@ -1936,13 +1977,15 @@ export function DatabaseView() {
             </button>
           </div>
           <div className="database-search">
-            <Search size={15} />
-            <input
+            <Input
+              variant="borderless"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="搜索数据表"
               aria-label="搜索数据表"
               spellCheck={false}
+              prefix={<Search size={15} />}
+              allowClear
             />
           </div>
           <div className="database-list">
@@ -1994,7 +2037,12 @@ export function DatabaseView() {
         <main className="database-main-panel">
           {selectedTable ? (
             viewReady ? (
-              <div className="view-content-reveal">
+              <motion.div
+                className="view-content-reveal"
+                variants={revealVariants}
+                initial="initial"
+                animate="animate"
+              >
                 <DatabaseEditor
                   key={selectedTable.id}
                   table={selectedTable}
@@ -2002,7 +2050,7 @@ export function DatabaseView() {
                   onOpenDocument={(id) => void openDocument(id)}
                   onDeleteRequest={() => setConfirmDelete(selectedTable)}
                 />
-              </div>
+              </motion.div>
             ) : (
               <DatabaseEditorSkeleton />
             )

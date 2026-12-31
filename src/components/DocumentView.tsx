@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { Dropdown, Segmented, type MenuProps } from "antd";
+import { Dropdown, Segmented, Select, type MenuProps } from "antd";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
@@ -26,11 +26,10 @@ import {
   PanelRightOpen,
   Pencil,
   Pin,
-  Share2,
   Star,
   StickyNote,
   Trash2,
-} from "lucide-react";
+} from "./ui/icons";
 import { flushActiveEditor, jumpToHeading } from "../editor/bridge";
 import { markdownToPlainText } from "../lib/markdown";
 import {
@@ -51,6 +50,13 @@ import { AppIcon } from "./ui/Icon";
 import { ConfirmDialog, Modal } from "./ui/Modal";
 import { DocumentEditor } from "./editor/DocumentEditor";
 import { useViewReady } from "../lib/viewTransition";
+import {
+  fadeVariants,
+  panelSlideVariants,
+  revealVariants,
+  TWEEN_BASE,
+  EASE_SMOOTH,
+} from "../lib/motion";
 
 function DocumentEditorSkeleton({ paperStyle }: { paperStyle: CSSProperties }) {
   return (
@@ -210,33 +216,33 @@ function MoveDialog({
       <div className="form-stack">
         <label className="field">
           <span>目标知识库</span>
-          <select
+          <Select
             value={targetBookId}
-            onChange={(event) => {
-              setTargetBookId(event.target.value);
+            options={books.map((book) => ({
+              value: book.id,
+              label: book.name,
+            }))}
+            onChange={(value) => {
+              setTargetBookId(value);
               setTargetParentId("");
             }}
-          >
-            {books.map((book) => (
-              <option key={book.id} value={book.id}>
-                {book.name}
-              </option>
-            ))}
-          </select>
+            style={{ width: "100%" }}
+          />
         </label>
         <label className="field">
           <span>上级文档</span>
-          <select
+          <Select
             value={targetParentId}
-            onChange={(event) => setTargetParentId(event.target.value)}
-          >
-            <option value="">知识库根目录</option>
-            {options.map((option) => (
-              <option key={option.id} value={option.id}>
-                {`${"　".repeat(option.depth)}${option.title}`}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: "", label: "知识库根目录" },
+              ...options.map((option) => ({
+                value: option.id,
+                label: `${"　".repeat(option.depth)}${option.title}`,
+              })),
+            ]}
+            onChange={(value) => setTargetParentId(value)}
+            style={{ width: "100%" }}
+          />
         </label>
       </div>
     </Modal>
@@ -567,19 +573,6 @@ export function DocumentView() {
           <button
             type="button"
             className="topbar-icon-button"
-            onClick={() =>
-              useAppStore
-                .getState()
-                .showToast("分享与云端协作将在后续版本接入")
-            }
-            aria-label="分享"
-            data-tooltip="分享（云端功能暂缓）"
-          >
-            <Share2 size={16} />
-          </button>
-          <button
-            type="button"
-            className="topbar-icon-button"
             onClick={togglePanel}
             aria-label={panelVisible ? "收起右侧面板" : "展开右侧面板"}
             data-tooltip={panelVisible ? "收起右侧面板" : "展开右侧面板"}
@@ -612,12 +605,17 @@ export function DocumentView() {
       <div className="document-workspace-body">
         <main className="document-scroll">
           {viewReady ? (
-            <div className="view-content-reveal">
+            <motion.div
+              className="view-content-reveal"
+              variants={revealVariants}
+              initial="initial"
+              animate="animate"
+            >
               <DocumentEditor
                 key={`${doc.id}-${editorInstanceKey}`}
                 doc={doc}
               />
-            </div>
+            </motion.div>
           ) : (
             <DocumentEditorSkeleton paperStyle={paperStyle} />
           )}
@@ -632,10 +630,10 @@ export function DocumentView() {
                   className="document-right-panel-scrim"
                   onClick={togglePanel}
                   aria-label="关闭侧边面板"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.16, ease: "easeOut" }}
+                  variants={fadeVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
                 />
               )}
               <motion.div
@@ -660,13 +658,13 @@ export function DocumentView() {
                 }
                 transition={
                   isNarrowViewport
-                    ? { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                    ? TWEEN_BASE
                     : {
                         width: {
-                          duration: 0.28,
-                          ease: [0.22, 1, 0.36, 1],
+                          duration: 0.22,
+                          ease: EASE_SMOOTH,
                         },
-                        opacity: { duration: 0.18, ease: "easeOut" },
+                        opacity: { duration: 0.16, ease: EASE_SMOOTH },
                       }
                 }
               >
@@ -719,15 +717,14 @@ export function DocumentView() {
                   </button>
                 </div>
 
-                <AnimatePresence mode="wait" initial={false}>
+                <>
                   {rightPanelTab === "outline" ? (
                     <motion.div
                       key="outline"
                       className="outline-panel"
-                      initial={{ opacity: 0, x: 6 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: -4 }}
-                      transition={{ duration: 0.16, ease: "easeOut" }}
+                      variants={panelSlideVariants}
+                      initial="initial"
+                      animate="animate"
                     >
                       {outline.length ? (
                         <nav className="outline-list" aria-label="文档大纲">
@@ -764,10 +761,9 @@ export function DocumentView() {
                     <motion.div
                       key="links"
                       className="doc-links-panel"
-                      initial={{ opacity: 0, x: 6 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: -4 }}
-                      transition={{ duration: 0.16, ease: "easeOut" }}
+                      variants={panelSlideVariants}
+                      initial="initial"
+                      animate="animate"
                     >
                       <section className="doc-links-section">
                         <h4>
@@ -930,10 +926,9 @@ export function DocumentView() {
                     <motion.div
                       key="info"
                       className="doc-info-panel"
-                      initial={{ opacity: 0, x: 6 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: -4 }}
-                      transition={{ duration: 0.16, ease: "easeOut" }}
+                      variants={panelSlideVariants}
+                      initial="initial"
+                      animate="animate"
                     >
                       <div className="doc-info-hero">
                         <span className="doc-info-icon">
@@ -987,7 +982,7 @@ export function DocumentView() {
                       </div>
                     </motion.div>
                   )}
-                </AnimatePresence>
+                </>
               </aside>
               </motion.div>
             </>

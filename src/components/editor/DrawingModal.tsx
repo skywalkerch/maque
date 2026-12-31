@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { LoaderCircle, Network, PenTool } from "lucide-react";
+import { LoaderCircle, Shapes } from "../ui/icons";
 import { Modal } from "../ui/Modal";
 import { useResolvedTheme } from "../../editor/theme";
 import type { DrawingKind } from "../../editor/bridge";
@@ -11,21 +11,15 @@ export function preloadDrawingCanvas() {
   return loadDrawingCanvas();
 }
 
-function DrawingSkeleton({ kind }: { kind: DrawingKind }) {
+function DrawingSkeleton() {
   return (
     <div className="drawing-canvas-shell drawing-canvas-skeleton" aria-hidden>
       <header className="drawing-canvas-bar">
         <div className="drawing-title-field">
           <span className="drawing-kind-badge">
-            {kind === "mindmap" ? (
-              <Network size={16} />
-            ) : (
-              <PenTool size={16} />
-            )}
+            <Shapes size={16} />
           </span>
-          <span className="drawing-skeleton-title">
-            {kind === "mindmap" ? "脑图" : "画板"}
-          </span>
+          <span className="drawing-skeleton-title">画布</span>
         </div>
         <div className="drawing-canvas-actions">
           <span className="drawing-skeleton-pill" />
@@ -36,7 +30,7 @@ function DrawingSkeleton({ kind }: { kind: DrawingKind }) {
       <div className="drawing-body drawing-skeleton-body">
         <div className="drawing-loading">
           <LoaderCircle size={20} className="spin" />
-          正在打开{kind === "mindmap" ? "脑图" : "画板"}…
+          正在打开画布…
         </div>
       </div>
     </div>
@@ -89,7 +83,7 @@ export function DrawingModal({
     >
       {canvasReady ? (
         <div className="drawing-canvas-reveal">
-          <Suspense fallback={<DrawingSkeleton kind={kind} />}>
+          <Suspense fallback={<DrawingSkeleton />}>
             <DrawingCanvas
               kind={kind}
               scene={scene}
@@ -102,7 +96,7 @@ export function DrawingModal({
           </Suspense>
         </div>
       ) : (
-        <DrawingSkeleton kind={kind} />
+        <DrawingSkeleton />
       )}
     </Modal>
   );

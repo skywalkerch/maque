@@ -12,8 +12,22 @@ import {
   EmbedNodeView,
   MathBlockNodeView,
   MathInlineNodeView,
+  MathNodeView,
   MemoNodeView,
 } from "./NodeViews";
+import {
+  CalendarNodeView,
+  CheckinNodeView,
+  ColumnsBlockNodeView,
+  DateInlineNodeView,
+  DetailsBlockNodeView,
+  EncryptedBlockNodeView,
+  FileBlockNodeView,
+  GalleryNodeView,
+  KanbanNodeView,
+  MentionNodeView,
+  PollNodeView,
+} from "./ExtraNodeViews";
 
 function encodeAttr(value: unknown) {
   return encodeURIComponent(String(value ?? ""));
@@ -109,7 +123,14 @@ export const DrawingBlock = Node.create({
     ];
   },
   addNodeView() {
-    return ReactNodeViewRenderer(DrawingNodeView);
+    return ReactNodeViewRenderer(DrawingNodeView, {
+      stopEvent: ({ event }) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return false;
+        if (target.closest("[data-drag-handle]")) return false;
+        return Boolean(target.closest(".drawing-node.is-inline"));
+      },
+    });
   },
 });
 
@@ -149,6 +170,45 @@ export const DiagramBlock = Node.create({
   },
 });
 
+export const Math = Node.create({
+  name: "math",
+  group: "block",
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      latex: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-latex")),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="math"]' }];
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    return [
+      "div",
+      {
+        ...HTMLAttributes,
+        "data-type": "math",
+        "data-latex": encodeAttr(node.attrs.latex),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(MathNodeView, {
+      stopEvent: ({ event }) => {
+        const target = event.target;
+        return (
+          target instanceof Element &&
+          Boolean(target.closest(".math-editor-popover"))
+        );
+      },
+    });
+  },
+});
+
 export const MathBlock = Node.create({
   name: "mathBlock",
   group: "block",
@@ -165,17 +225,26 @@ export const MathBlock = Node.create({
   parseHTML() {
     return [{ tag: 'div[data-type="math-block"]' }];
   },
-  renderHTML({ node }) {
+  renderHTML({ node, HTMLAttributes }) {
     return [
       "div",
       {
+        ...HTMLAttributes,
         "data-type": "math-block",
         "data-latex": encodeAttr(node.attrs.latex),
       },
     ];
   },
   addNodeView() {
-    return ReactNodeViewRenderer(MathBlockNodeView);
+    return ReactNodeViewRenderer(MathBlockNodeView, {
+      stopEvent: ({ event }) => {
+        const target = event.target;
+        return (
+          target instanceof Element &&
+          Boolean(target.closest(".math-editor-popover"))
+        );
+      },
+    });
   },
 });
 
@@ -206,7 +275,15 @@ export const MathInline = Node.create({
     ];
   },
   addNodeView() {
-    return ReactNodeViewRenderer(MathInlineNodeView);
+    return ReactNodeViewRenderer(MathInlineNodeView, {
+      stopEvent: ({ event }) => {
+        const target = event.target;
+        return (
+          target instanceof Element &&
+          Boolean(target.closest(".math-editor-popover"))
+        );
+      },
+    });
   },
 });
 
@@ -412,6 +489,444 @@ export const DatabaseBlock = Node.create({
   },
   addNodeView() {
     return ReactNodeViewRenderer(DatabaseBlockNodeView);
+  },
+});
+
+export const DetailsBlock = Node.create({
+  name: "detailsBlock",
+  group: "block",
+  content: "block+",
+  defining: true,
+  addAttributes() {
+    return {
+      summary: {
+        default: "折叠内容",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-summary")) || "折叠内容",
+      },
+      open: {
+        default: true,
+        parseHTML: (element) => element.getAttribute("data-open") !== "false",
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="details-block"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "details-block",
+        "data-summary": encodeAttr(node.attrs.summary),
+        "data-open": String(node.attrs.open !== false),
+      },
+      0,
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(DetailsBlockNodeView);
+  },
+});
+
+export const Column = Node.create({
+  name: "column",
+  content: "block+",
+  isolating: true,
+  defining: true,
+  parseHTML() {
+    return [{ tag: 'div[data-type="column"]' }];
+  },
+  renderHTML() {
+    return ["div", { "data-type": "column" }, 0];
+  },
+});
+
+export const ColumnsBlock = Node.create({
+  name: "columnsBlock",
+  group: "block",
+  content: "column+",
+  defining: true,
+  parseHTML() {
+    return [{ tag: 'div[data-type="columns-block"]' }];
+  },
+  renderHTML() {
+    return ["div", { "data-type": "columns-block" }, 0];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(ColumnsBlockNodeView);
+  },
+});
+
+export const GalleryBlock = Node.create({
+  name: "galleryBlock",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      variant: {
+        default: "gallery",
+        parseHTML: (element) =>
+          element.getAttribute("data-variant") === "album" ? "album" : "gallery",
+      },
+      images: {
+        default: "[]",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-images")) || "[]",
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="gallery-block"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "gallery-block",
+        "data-variant": String(node.attrs.variant ?? "gallery"),
+        "data-images": encodeAttr(node.attrs.images ?? "[]"),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(GalleryNodeView);
+  },
+});
+
+export const CalendarBlock = Node.create({
+  name: "calendarBlock",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      month: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-month")),
+      },
+      events: {
+        default: "[]",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-events")) || "[]",
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="calendar-block"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "calendar-block",
+        "data-month": encodeAttr(node.attrs.month),
+        "data-events": encodeAttr(node.attrs.events ?? "[]"),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(CalendarNodeView);
+  },
+});
+
+export const DateInline = Node.create({
+  name: "dateInline",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      date: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-date")),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'span[data-type="date-inline"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "span",
+      {
+        "data-type": "date-inline",
+        "data-date": encodeAttr(node.attrs.date),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(DateInlineNodeView);
+  },
+});
+
+const DEFAULT_POLL_OPTIONS = JSON.stringify([
+  { id: "opt-1", label: "方案 A", votes: 0 },
+  { id: "opt-2", label: "方案 B", votes: 0 },
+]);
+
+export const PollBlock = Node.create({
+  name: "pollBlock",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      question: {
+        default: "你更倾向于哪个方案？",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-question")) ||
+          "你更倾向于哪个方案？",
+      },
+      options: {
+        default: DEFAULT_POLL_OPTIONS,
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-options")) || DEFAULT_POLL_OPTIONS,
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="poll-block"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "poll-block",
+        "data-question": encodeAttr(node.attrs.question),
+        "data-options": encodeAttr(node.attrs.options ?? DEFAULT_POLL_OPTIONS),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(PollNodeView);
+  },
+});
+
+export const CheckinBlock = Node.create({
+  name: "checkinBlock",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      title: {
+        default: "每日打卡",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-title")) || "每日打卡",
+      },
+      records: {
+        default: "[]",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-records")) || "[]",
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="checkin-block"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "checkin-block",
+        "data-title": encodeAttr(node.attrs.title),
+        "data-records": encodeAttr(node.attrs.records ?? "[]"),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(CheckinNodeView);
+  },
+});
+
+export const EncryptedBlock = Node.create({
+  name: "encryptedBlock",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      salt: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-salt")),
+      },
+      iv: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-iv")),
+      },
+      cipher: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-cipher")),
+      },
+      hint: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-hint")),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="encrypted-block"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "encrypted-block",
+        "data-salt": encodeAttr(node.attrs.salt),
+        "data-iv": encodeAttr(node.attrs.iv),
+        "data-cipher": encodeAttr(node.attrs.cipher),
+        "data-hint": encodeAttr(node.attrs.hint),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(EncryptedBlockNodeView);
+  },
+});
+
+export const FileBlock = Node.create({
+  name: "fileBlock",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      name: {
+        default: "本地文件",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-file-name")) || "本地文件",
+      },
+      path: {
+        default: "",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-file-path")),
+      },
+      size: {
+        default: 0,
+        parseHTML: (element) =>
+          Number(element.getAttribute("data-file-size")) || 0,
+      },
+      mime: {
+        default: "",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-file-mime")),
+      },
+      dataUrl: {
+        default: "",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-file-data")),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="file-block"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "file-block",
+        "data-file-name": encodeAttr(node.attrs.name),
+        "data-file-path": encodeAttr(node.attrs.path),
+        "data-file-size": String(Number(node.attrs.size) || 0),
+        "data-file-mime": encodeAttr(node.attrs.mime),
+        "data-file-data": encodeAttr(node.attrs.dataUrl),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(FileBlockNodeView);
+  },
+});
+
+const DEFAULT_KANBAN_COLUMNS = JSON.stringify([
+  { id: "todo", title: "待处理", cards: [] },
+  { id: "doing", title: "进行中", cards: [] },
+  { id: "done", title: "已完成", cards: [] },
+]);
+
+export const KanbanBlock = Node.create({
+  name: "kanbanBlock",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      columns: {
+        default: DEFAULT_KANBAN_COLUMNS,
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-columns")) ||
+          DEFAULT_KANBAN_COLUMNS,
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="kanban-block"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "kanban-block",
+        "data-columns": encodeAttr(node.attrs.columns ?? DEFAULT_KANBAN_COLUMNS),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(KanbanNodeView);
+  },
+});
+
+export const Mention = Node.create({
+  name: "mention",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      targetType: {
+        default: "doc",
+        parseHTML: (element) =>
+          element.getAttribute("data-target-type") === "memo" ? "memo" : "doc",
+      },
+      targetId: {
+        default: "",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-target-id")),
+      },
+      label: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-label")),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'span[data-type="mention"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "span",
+      {
+        "data-type": "mention",
+        "data-target-type": String(node.attrs.targetType ?? "doc"),
+        "data-target-id": encodeAttr(node.attrs.targetId),
+        "data-label": encodeAttr(node.attrs.label),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(MentionNodeView);
   },
 });
 

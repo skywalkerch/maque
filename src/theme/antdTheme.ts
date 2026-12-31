@@ -36,12 +36,12 @@ export function getAntdTheme(
       controlHeight: 36,
       controlHeightSM: 30,
       controlHeightLG: 42,
-      motionEaseInOut: "cubic-bezier(0.22, 1, 0.36, 1)",
+      motionEaseInOut: "cubic-bezier(0.65, 0, 0.35, 1)",
       motionEaseOut: "cubic-bezier(0.16, 1, 0.3, 1)",
-      motionEaseOutBack: "cubic-bezier(0.34, 1.56, 0.64, 1)",
+      motionEaseOutBack: "cubic-bezier(0.34, 1.3, 0.64, 1)",
       motionDurationFast: "0.14s",
-      motionDurationMid: "0.24s",
-      motionDurationSlow: "0.34s",
+      motionDurationMid: "0.2s",
+      motionDurationSlow: "0.28s",
       boxShadowSecondary: dark
         ? "0 18px 48px rgba(0, 0, 0, 0.54), 0 4px 12px rgba(0, 0, 0, 0.22)"
         : "0 18px 46px rgba(24, 45, 35, 0.14), 0 4px 12px rgba(24, 45, 35, 0.07)",

@@ -20,7 +20,7 @@ import {
   X,
   ZoomIn,
   ZoomOut,
-} from "lucide-react";
+} from "./ui/icons";
 import { useAppStore } from "../store/useAppStore";
 import {
   cn,

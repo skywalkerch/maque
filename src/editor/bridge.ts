@@ -85,3 +85,56 @@ export function requestEmbedEditor(detail: EmbedEditDetail) {
     }),
   );
 }
+
+export interface ActiveDocumentSnapshot {
+  id: string;
+  title: string;
+  markdown: string;
+  text: string;
+  selection: { from: number; to: number };
+  selectionText: string;
+}
+
+export interface DocumentAgentEdit {
+  mode: "append" | "insert" | "replace-selection" | "replace-document";
+  markdown: string;
+}
+
+export type AgentBlockSpec =
+  | {
+      type: "formula";
+      latex: string;
+      display?: boolean;
+      align?: "left" | "center" | "right" | "justify";
+    }
+  | { type: "mermaid"; code: string }
+  | { type: "callout"; tone?: "info" | "tip" | "success" | "warning" | "danger"; text: string }
+  | { type: "table"; rows: string[][] }
+  | { type: "image"; src: string; alt?: string }
+  | {
+      type: "drawing";
+      kind: DrawingKind;
+      title: string;
+      scene: string;
+    }
+  | { type: "divider" };
+
+export interface DocumentAgentBridge {
+  getSnapshot: () => ActiveDocumentSnapshot | null;
+  applyEdit: (edit: DocumentAgentEdit) => { ok: boolean; message: string };
+  insertBlock: (block: AgentBlockSpec) => { ok: boolean; message: string };
+  setTitle: (title: string) => boolean;
+}
+
+let documentAgentBridge: DocumentAgentBridge | null = null;
+
+export function registerDocumentAgentBridge(bridge: DocumentAgentBridge) {
+  documentAgentBridge = bridge;
+  return () => {
+    if (documentAgentBridge === bridge) documentAgentBridge = null;
+  };
+}
+
+export function getActiveDocumentBridge() {
+  return documentAgentBridge;
+}

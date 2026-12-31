@@ -1,6 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import DOMPurify from "dompurify";
 import katex from "katex";
+import { Select } from "antd";
 import {
   NodeViewContent,
   NodeViewWrapper,
@@ -9,14 +19,16 @@ import {
 import {
   ArrowUpRight,
   Check,
+  CircleHelp,
   Download,
   ExternalLink,
   FileText,
   Film,
   Globe2,
+  GripVertical,
   LoaderCircle,
+  Maximize2,
   Music2,
-  Network,
   Pencil,
   Pin,
   Play,
@@ -25,7 +37,7 @@ import {
   Table2,
   Trash2,
   X,
-} from "lucide-react";
+} from "../components/ui/icons";
 import { requestEmbedEditor, requestDrawingEditor } from "./bridge";
 import { getEmbedDomain, resolveEmbed } from "./embed";
 import { renderMermaidSvg } from "./mermaid";
@@ -40,6 +52,9 @@ import {
 } from "../lib/utils";
 import { useAppStore } from "../store/useAppStore";
 import { markdownToPlainText } from "../lib/markdown";
+import type { DrawingCanvasResult } from "./DrawingCanvas";
+
+const InlineDrawingCanvas = lazy(() => import("./DrawingCanvas"));
 
 const CALLOUT_OPTIONS = [
   { value: "info", label: "信息", emoji: "💡" },
@@ -77,24 +92,25 @@ export function CalloutNodeView({ node, updateAttributes, editor }: NodeViewProp
         >
           {emoji}
         </button>
-        <select
+        <Select
           className="callout-type-select"
+          size="small"
+          variant="borderless"
           value={CALLOUT_OPTIONS[currentIndex].value}
-          onChange={(event) => {
+          popupMatchSelectWidth={false}
+          options={CALLOUT_OPTIONS.map((option) => ({
+            value: option.value,
+            label: option.label,
+          }))}
+          onChange={(value) => {
             const next = CALLOUT_OPTIONS.find(
-              (option) => option.value === event.target.value,
+              (option) => option.value === value,
             );
             if (next) updateAttributes({ type: next.value, emoji: next.emoji });
             editor.commands.focus();
           }}
           aria-label="提示块类型"
-        >
-          {CALLOUT_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+        />
       </div>
       <NodeViewContent className="callout-content" />
     </NodeViewWrapper>
@@ -109,34 +125,101 @@ function sanitizeDrawingSvg(svg: string) {
   });
 }
 
-export function DrawingNodeView({ node, getPos }: NodeViewProps) {
+export function DrawingNodeView({
+  node,
+  getPos,
+  updateAttributes,
+}: NodeViewProps) {
   const scene = String(node.attrs.scene ?? "");
   const svg = String(node.attrs.svg ?? "");
   const kind = node.attrs.kind === "mindmap" ? "mindmap" : "board";
-  const title =
-    String(node.attrs.title ?? "") || (kind === "mindmap" ? "未命名脑图" : "未命名画板");
-  const label = kind === "mindmap" ? "脑图" : "画板";
+  const title = String(node.attrs.title ?? "") || "未命名画布";
+  const label = "画布";
+  const theme = useResolvedTheme();
   const safeSvg = useMemo(() => sanitizeDrawingSvg(svg), [svg]);
   const [exporting, setExporting] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const allowNativeDragRef = useRef(false);
+  const getCanvasResultRef = useRef<(() => DrawingCanvasResult) | null>(null);
+  const latestResultRef = useRef<DrawingCanvasResult>({
+    kind,
+    scene,
+    svg,
+    title,
+  });
+  latestResultRef.current = { kind, scene, svg, title };
+
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    const host = wrapper?.parentElement;
+    if (!wrapper || !host) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      allowNativeDragRef.current = Boolean(
+        target?.closest("[data-drag-handle]"),
+      );
+    };
+    const handleDragStart = (event: DragEvent) => {
+      if (allowNativeDragRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const handleDragEnd = () => {
+      allowNativeDragRef.current = false;
+    };
+    host.addEventListener("pointerdown", handlePointerDown, true);
+    host.addEventListener("dragstart", handleDragStart);
+    host.addEventListener("dragend", handleDragEnd);
+    return () => {
+      host.removeEventListener("pointerdown", handlePointerDown, true);
+      host.removeEventListener("dragstart", handleDragStart);
+      host.removeEventListener("dragend", handleDragEnd);
+    };
+  }, []);
+
+  const applyResult = useCallback(
+    (result: DrawingCanvasResult) => {
+      latestResultRef.current = result;
+      updateAttributes({
+        kind: result.kind,
+        scene: result.scene,
+        svg: result.svg,
+        title: result.title,
+      });
+    },
+    [updateAttributes],
+  );
+
+  const handleChange = useCallback(
+    (result: DrawingCanvasResult) => {
+      applyResult(result);
+    },
+    [applyResult],
+  );
+
   const openEditor = () => {
+    const latest = getCanvasResultRef.current?.() ?? latestResultRef.current;
+    applyResult(latest);
     const pos = getPos();
     requestDrawingEditor({
       mode: "edit",
       pos: typeof pos === "number" ? pos : undefined,
-      kind,
-      scene,
-      svg,
-      title,
+      kind: latest.kind,
+      scene: latest.scene,
+      svg: latest.svg,
+      title: latest.title,
     });
   };
   const exportSvg = async () => {
-    if (!safeSvg || exporting) return;
+    const latest = getCanvasResultRef.current?.() ?? latestResultRef.current;
+    const exportable = sanitizeDrawingSvg(latest.svg || safeSvg);
+    if (!exportable || exporting) return;
     setExporting(true);
     try {
-      const filename = `${title.replace(/[\\/:*?"<>|]/g, "_").trim() || label}.svg`;
+      const filename = `${latest.title.replace(/[\\/:*?"<>|]/g, "_").trim() || label}.svg`;
       const saved = await saveTextFile(
         filename,
-        safeSvg,
+        exportable,
         "image/svg+xml;charset=utf-8",
       );
       if (saved) {
@@ -154,46 +237,85 @@ export function DrawingNodeView({ node, getPos }: NodeViewProps) {
     }
   };
   return (
-    <NodeViewWrapper className="drawing-node" contentEditable={false}>
-      <div className="media-node-toolbar">
-        <span className="media-node-title">{title}</span>
-        <div className="media-node-actions">
+    <NodeViewWrapper
+      ref={wrapperRef}
+      className="drawing-node is-inline"
+      contentEditable={false}
+    >
+      <div className="drawing-node-chrome">
+        <span
+          className="drawing-node-grip"
+          data-drag-handle
+          aria-hidden="true"
+        >
+          <GripVertical size={16} />
+        </span>
+        <div className="drawing-node-actions">
           <button
             type="button"
-            className="media-node-action"
+            className="drawing-node-action"
             onClick={() => void exportSvg()}
-            disabled={!safeSvg || exporting}
-            title={safeSvg ? "导出 SVG" : "画板暂无内容可导出"}
+            disabled={exporting}
+            title={
+              exporting
+                ? "正在导出…"
+                : "导出 SVG"
+            }
           >
             <Download size={14} />
-            {exporting ? "导出中…" : "导出 SVG"}
           </button>
-          <button type="button" className="media-node-action" onClick={openEditor}>
-            <Pencil size={14} />
-            编辑{label}
+          <button
+            type="button"
+            className="drawing-node-action"
+            onClick={openEditor}
+            title={`全屏编辑${label}`}
+          >
+            <Maximize2 size={14} />
           </button>
         </div>
       </div>
-      {safeSvg ? (
-        <button
-          type="button"
-          className="drawing-preview"
-          onClick={openEditor}
-          title={`点击编辑${label}`}
-          dangerouslySetInnerHTML={{ __html: safeSvg }}
-        />
-      ) : (
-        <button type="button" className="drawing-empty" onClick={openEditor}>
-          {kind === "mindmap" ? <Network size={22} /> : <Pencil size={22} />}
-          <span>点击打开{label}</span>
-        </button>
-      )}
+      <div className="drawing-inline-surface">
+        <Suspense
+          fallback={
+            <div className="drawing-inline-fallback">
+              <LoaderCircle size={18} className="spin" />
+              正在加载画布…
+            </div>
+          }
+        >
+          <InlineDrawingCanvas
+            variant="inline"
+            scene={scene}
+            svg={svg}
+            title={title}
+            kind={kind}
+            theme={theme}
+            onCancel={() => undefined}
+            onSave={applyResult}
+            onChange={handleChange}
+            resultGetterRef={getCanvasResultRef}
+          />
+        </Suspense>
+      </div>
     </NodeViewWrapper>
   );
 }
 
 export function DiagramNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const code = String(node.attrs.code ?? "");
+  const firstLine = code.trim().split(/\r?\n/, 1)[0]?.toLowerCase() ?? "";
+  const diagramTitle =
+    firstLine.startsWith("flowchart") || firstLine.startsWith("graph")
+      ? "流程图"
+      : firstLine.startsWith("sequencediagram")
+        ? "时序图"
+      : firstLine.startsWith("classdiagram") ||
+          firstLine.startsWith("statediagram") ||
+          firstLine.startsWith("usecase")
+        ? "UML 图"
+        : firstLine.startsWith("gantt")
+          ? "甘特图"
+        : "文本绘图";
   const theme = useResolvedTheme();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(code);
@@ -247,7 +369,7 @@ export function DiagramNodeView({ node, updateAttributes, editor }: NodeViewProp
       data-type="diagram-block"
     >
       <div className="media-node-toolbar">
-        <span className="media-node-title">Mermaid 图表</span>
+        <span className="media-node-title">{diagramTitle}</span>
         {!editing && (
           <button
             type="button"
@@ -344,8 +466,9 @@ export function DiagramNodeView({ node, updateAttributes, editor }: NodeViewProp
   );
 }
 
-function renderLatex(latex: string, displayMode: boolean) {
-  const value = latex.trim() || (displayMode ? "\\text{空公式}" : "\\text{公式}");
+function renderLatexHtml(latex: string, displayMode: boolean) {
+  const value = latex.trim();
+  if (!value) return "";
   try {
     return katex.renderToString(value, {
       displayMode,
@@ -363,115 +486,306 @@ function MathEditor({
   node,
   updateAttributes,
   editor,
+  getPos,
   displayMode,
 }: NodeViewProps & { displayMode: boolean }) {
   const latex = String(node.attrs.latex ?? "");
-  const [editing, setEditing] = useState(false);
+  const rawAlign = String(node.attrs.textAlign ?? "left");
+  const align: "left" | "center" | "right" | "justify" =
+    rawAlign === "center" ||
+    rawAlign === "right" ||
+    rawAlign === "justify"
+      ? rawAlign
+      : "left";
+  const [editing, setEditing] = useState(() => !latex.trim());
   const [draft, setDraft] = useState(latex);
-  const cancelledRef = useRef(false);
-  const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
-  const html = useMemo(() => renderLatex(latex, displayMode), [latex, displayMode]);
+  const [placement, setPlacement] = useState<"above" | "below">("below");
+  const [popoverPosition, setPopoverPosition] = useState<{
+    left: number;
+    top: number;
+    width: number;
+  }>({ left: 12, top: 0, width: 560 });
+  const composingRef = useRef(false);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const nodeSizeRef = useRef(node.nodeSize);
+  nodeSizeRef.current = node.nodeSize;
+  const previewHtml = useMemo(
+    () => renderLatexHtml(draft, displayMode),
+    [displayMode, draft],
+  );
+  const committedHtml = useMemo(
+    () => renderLatexHtml(latex, displayMode),
+    [displayMode, latex],
+  );
 
   useEffect(() => {
+    if (editing) return;
     setDraft(latex);
-  }, [latex]);
+  }, [editing, latex]);
 
-  useEffect(() => {
-    if (editing) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [editing]);
-
-  const commit = () => {
-    if (cancelledRef.current) {
-      cancelledRef.current = false;
+  const removeNode = useCallback(() => {
+    const pos = getPos();
+    if (typeof pos !== "number") {
+      editor.commands.focus();
       return;
     }
+    editor
+      .chain()
+      .focus()
+      .deleteRange({ from: pos, to: pos + nodeSizeRef.current })
+      .run();
+  }, [editor, getPos]);
+
+  const finishEditing = useCallback(() => {
+    const pos = getPos();
+    if (typeof pos !== "number") {
+      editor.commands.focus();
+      return;
+    }
+    editor.chain().focus().setNodeSelection(pos).run();
+  }, [editor, getPos]);
+
+  const commit = useCallback(() => {
     const next = draft.trim();
-    if (next !== latex.trim()) updateAttributes({ latex: next });
     setEditing(false);
-  };
-  const cancel = () => {
-    cancelledRef.current = true;
+    if (!next) {
+      removeNode();
+      return;
+    }
+    if (next !== latex.trim()) {
+      updateAttributes({ latex: next });
+    }
+    window.setTimeout(finishEditing, 0);
+  }, [draft, finishEditing, latex, removeNode, updateAttributes]);
+
+  const cancel = useCallback(() => {
     setDraft(latex);
     setEditing(false);
-    editor.commands.focus();
-  };
+    if (!latex.trim()) {
+      removeNode();
+      return;
+    }
+    window.setTimeout(finishEditing, 0);
+  }, [finishEditing, latex, removeNode]);
 
-  if (editing) {
-    const sharedProps = {
-      value: draft,
-      onChange: (
-        event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
-      ) => setDraft(event.target.value),
-      onBlur: commit,
-      onMouseDown: (event: React.MouseEvent) => event.stopPropagation(),
-      onClick: (event: React.MouseEvent) => event.stopPropagation(),
-      onKeyDown: (event: React.KeyboardEvent) => {
-        event.stopPropagation();
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (event.key === "Escape") {
-          event.preventDefault();
-          cancel();
-        } else if (
-          event.key === "Enter" &&
-          (!displayMode || event.ctrlKey || event.metaKey)
-        ) {
-          event.preventDefault();
-          commit();
-        }
-      },
-      spellCheck: false,
-      placeholder: "输入 LaTeX 公式",
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+
+  useLayoutEffect(() => {
+    if (!editing) return;
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    const focusTextarea = (select: boolean) => {
+      if (!textarea.isConnected) return;
+      const active = document.activeElement;
+      const focusIsStillOurs =
+        !active ||
+        active === document.body ||
+        active === editor.view.dom ||
+        popoverRef.current?.contains(active) ||
+        wrapperRef.current?.contains(active);
+      if (!select && !focusIsStillOurs) return;
+      textarea.focus({ preventScroll: true });
+      if (select) textarea.select();
     };
-    return (
-      <NodeViewWrapper
-        as={displayMode ? "div" : "span"}
-        className={cn("math-node", displayMode ? "math-block-node" : "math-inline-node", "editing")}
-        contentEditable={false}
-      >
-        {displayMode ? (
-          <textarea
-            {...sharedProps}
-            ref={(element) => {
-              inputRef.current = element;
-            }}
-            rows={3}
-          />
-        ) : (
-          <input
-            {...sharedProps}
-            ref={(element) => {
-              inputRef.current = element;
-            }}
-          />
-        )}
-      </NodeViewWrapper>
-    );
-  }
+    focusTextarea(true);
+    const immediate = window.setTimeout(() => focusTextarea(true), 0);
+    const settle = window.setTimeout(() => focusTextarea(false), 90);
+    return () => {
+      window.clearTimeout(immediate);
+      window.clearTimeout(settle);
+    };
+  }, [editing, editor]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const handleOutsidePointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (popoverRef.current?.contains(target)) return;
+      if (wrapperRef.current?.contains(target)) return;
+      commitRef.current();
+    };
+    window.addEventListener("pointerdown", handleOutsidePointer, true);
+    return () =>
+      window.removeEventListener("pointerdown", handleOutsidePointer, true);
+  }, [editing]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const measure = () => {
+      const wrapper = wrapperRef.current;
+      const popover = popoverRef.current;
+      if (!wrapper || !popover) return;
+      const rect = wrapper.getBoundingClientRect();
+      const margin = 12;
+      const gap = 8;
+      const width = Math.min(560, window.innerWidth - margin * 2);
+      const height = Math.min(
+        popover.offsetHeight || 238,
+        window.innerHeight - margin * 2,
+      );
+      const left = Math.min(
+        Math.max(margin, rect.left + rect.width / 2 - width / 2),
+        Math.max(margin, window.innerWidth - width - margin),
+      );
+      const belowTop = rect.bottom + gap;
+      const aboveTop = rect.top - height - gap;
+      const fitsBelow = belowTop + height <= window.innerHeight - margin;
+      const fitsAbove = aboveTop >= margin;
+      let nextPlacement: "above" | "below" = "below";
+      let top = belowTop;
+      if (!fitsBelow) {
+        if (fitsAbove) {
+          nextPlacement = "above";
+          top = aboveTop;
+        } else if (rect.top > window.innerHeight / 2) {
+          nextPlacement = "above";
+          top = Math.max(margin, aboveTop);
+        } else {
+          top = Math.min(
+            belowTop,
+            Math.max(margin, window.innerHeight - height - margin),
+          );
+        }
+      }
+      setPlacement(nextPlacement);
+      setPopoverPosition((current) =>
+        Math.abs(current.left - left) < 0.5 &&
+        Math.abs(current.top - top) < 0.5 &&
+        Math.abs(current.width - width) < 0.5
+          ? current
+          : { left, top, width },
+      );
+    };
+    measure();
+    const frame = window.requestAnimationFrame(measure);
+    const observer = new ResizeObserver(measure);
+    if (popoverRef.current) observer.observe(popoverRef.current);
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [draft, editing, previewHtml]);
 
   return (
     <NodeViewWrapper
       as={displayMode ? "div" : "span"}
+      ref={wrapperRef as never}
       className={cn(
         "math-node",
+        "math-unified-node",
         displayMode ? "math-block-node" : "math-inline-node",
+        editing && "editing",
       )}
       contentEditable={false}
-      title="点击编辑公式"
-      onClick={(event: React.MouseEvent) => {
-        event.stopPropagation();
-        setEditing(true);
+      title={editing ? undefined : "点击编辑公式"}
+      data-align={displayMode ? align : undefined}
+      style={displayMode ? { textAlign: align } : undefined}
+      onClick={() => {
+        if (!editing) setEditing(true);
       }}
-      onMouseDown={(event: React.MouseEvent) => event.stopPropagation()}
     >
       <span
         className="math-rendered"
-        dangerouslySetInnerHTML={{ __html: html }}
+        dangerouslySetInnerHTML={{ __html: committedHtml }}
       />
+      {editing && (
+        <div
+          ref={popoverRef}
+          className={cn(
+            "math-editor-popover",
+            placement === "below" ? "is-below" : "is-above",
+          )}
+          style={{
+            left: `${popoverPosition.left}px`,
+            top: `${popoverPosition.top}px`,
+            width: `${popoverPosition.width}px`,
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="math-editor-box">
+            <textarea
+              ref={textareaRef}
+              className="math-editor-input"
+              value={draft}
+              rows={3}
+              spellCheck={false}
+              placeholder="输入 LaTeX 公式"
+              onChange={(event) => setDraft(event.target.value)}
+              onCompositionStart={() => {
+                composingRef.current = true;
+              }}
+              onCompositionEnd={(event) => {
+                composingRef.current = false;
+                setDraft(event.currentTarget.value);
+              }}
+              onKeyDown={(event) => {
+                event.stopPropagation();
+                if (
+                  event.nativeEvent.isComposing ||
+                  event.keyCode === 229 ||
+                  composingRef.current
+                ) {
+                  return;
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  cancel();
+                } else if (
+                  event.key === "Enter" &&
+                  (event.ctrlKey || event.metaKey)
+                ) {
+                  event.preventDefault();
+                  commit();
+                }
+              }}
+            />
+            <div className="math-editor-footer">
+              <span className="math-editor-hint">
+                <CircleHelp size={14} />
+                支持常用 LaTeX 语法
+              </span>
+              <button
+                type="button"
+                className="math-editor-confirm"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={commit}
+              >
+                确定 (Ctrl + Enter)
+              </button>
+            </div>
+          </div>
+          <div
+            className="math-editor-preview"
+            style={displayMode ? { textAlign: align } : undefined}
+          >
+            {draft.trim() ? (
+              <span
+                className="math-rendered"
+                dangerouslySetInnerHTML={{ __html: previewHtml }}
+              />
+            ) : (
+              <span className="math-editor-placeholder">
+                输入 LaTeX 后在此实时预览
+              </span>
+            )}
+          </div>
+        </div>
+      )}
     </NodeViewWrapper>
   );
+}
+
+export function MathNodeView(props: NodeViewProps) {
+  return <MathEditor {...props} displayMode />;
 }
 
 export function MathBlockNodeView(props: NodeViewProps) {
