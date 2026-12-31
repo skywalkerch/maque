@@ -1,33 +1,25 @@
 import {
   useLayoutEffect,
   useRef,
-  useState,
-  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
 import { useEditorState, type Editor } from "@tiptap/react";
-import { Dropdown, Popover, Select, type MenuProps } from "antd";
+import { Dropdown, Select, type MenuProps } from "antd";
 import {
   AlignCenter,
   AlignLeft,
   AlignRight,
-  Bold,
   ChevronDown,
-  Code,
   Command,
-  Eraser,
   Globe2,
-  Highlighter,
   ImagePlus,
-  Italic,
   Link2,
   List,
   ListOrdered,
   ListTodo,
   MessageSquareText,
   Network,
-  Palette,
   PencilRuler,
   Plus,
   Quote,
@@ -35,9 +27,7 @@ import {
   Sigma,
   Sparkles,
   SquareCode,
-  Strikethrough,
   Table2,
-  Underline,
   Undo2,
   Workflow,
 } from "lucide-react";
@@ -48,28 +38,6 @@ const DEFAULT_MERMAID = `flowchart LR
   B -->|是| C[执行流程]
   B -->|否| D[返回调整]
   C --> E[结束]`;
-
-const TEXT_COLORS = [
-  { label: "默认", value: "", color: "var(--text-primary)" },
-  { label: "柔灰", value: "#666c69", color: "#666c69" },
-  { label: "朱红", value: "#e5484d", color: "#e5484d" },
-  { label: "暖橙", value: "#f76b15", color: "#f76b15" },
-  { label: "琥珀", value: "#e5a000", color: "#e5a000" },
-  { label: "雀羽绿", value: "#00a870", color: "#00a870" },
-  { label: "湖蓝", value: "#0b7dda", color: "#0b7dda" },
-  { label: "紫藤", value: "#8e4ec6", color: "#8e4ec6" },
-  { label: "莓果", value: "#e93d82", color: "#e93d82" },
-];
-
-const HIGHLIGHT_COLORS = [
-  { label: "无高亮", value: "", color: "transparent" },
-  { label: "奶油黄", value: "#fff0a6", color: "#fff0a6" },
-  { label: "薄荷绿", value: "#c9f7d0", color: "#c9f7d0" },
-  { label: "天空蓝", value: "#cce7ff", color: "#cce7ff" },
-  { label: "樱花粉", value: "#ffd6e7", color: "#ffd6e7" },
-  { label: "丁香紫", value: "#e9ddff", color: "#e9ddff" },
-  { label: "蜜桃橙", value: "#ffe2bf", color: "#ffe2bf" },
-];
 
 function ToolbarButton({
   active,
@@ -97,78 +65,6 @@ function ToolbarButton({
     >
       {children}
     </button>
-  );
-}
-
-function ColorControl({
-  type,
-  value,
-  onSelect,
-}: {
-  type: "text" | "highlight";
-  value: string;
-  onSelect: (value: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const palette = type === "text" ? TEXT_COLORS : HIGHLIGHT_COLORS;
-  const normalized = value.toLowerCase();
-  const activeSwatch =
-    palette.find((item) => item.value && item.value === normalized) ??
-    palette[0];
-
-  return (
-    <Popover
-      open={open}
-      onOpenChange={setOpen}
-      trigger="click"
-      placement="bottom"
-      arrow={false}
-      content={
-        <div className="toolbar-color-popover">
-          <span>{type === "text" ? "文字颜色" : "文字高亮"}</span>
-          <div className="toolbar-swatches">
-            {palette.map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                className={cn(
-                  "toolbar-swatch",
-                  activeSwatch.value === item.value && "active",
-                  !item.value && "clear",
-                )}
-                style={{ "--swatch": item.color } as CSSProperties}
-                aria-label={item.label}
-                data-tooltip={item.label}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  onSelect(item.value);
-                  setOpen(false);
-                }}
-              />
-            ))}
-          </div>
-        </div>
-      }
-    >
-      <button
-        type="button"
-        className={cn("toolbar-color", open && "active")}
-        title={type === "text" ? "文字颜色" : "文字高亮"}
-        aria-label={type === "text" ? "文字颜色" : "文字高亮"}
-        onMouseDown={(event) => event.preventDefault()}
-      >
-        {type === "text" ? <Palette size={16} /> : <Highlighter size={16} />}
-        <span
-          className="toolbar-color-indicator"
-          style={{
-            background:
-              type === "text" && !activeSwatch.value
-                ? "var(--text-primary)"
-                : activeSwatch.color,
-          }}
-        />
-      </button>
-    </Popover>
   );
 }
 
@@ -237,17 +133,10 @@ export function EditorToolbar({
   const state = useEditorState({
     editor,
     selector: ({ editor: current }) => {
-      const textStyle = current.getAttributes("textStyle");
-      const highlight = current.getAttributes("highlight");
       const blockAttributes = current.isActive("heading")
         ? current.getAttributes("heading")
         : current.getAttributes("paragraph");
       return {
-        bold: current.isActive("bold"),
-        italic: current.isActive("italic"),
-        underline: current.isActive("underline"),
-        strike: current.isActive("strike"),
-        code: current.isActive("code"),
         heading: current.isActive("heading", { level: 1 })
           ? 1
           : current.isActive("heading", { level: 2 })
@@ -260,10 +149,7 @@ export function EditorToolbar({
         taskList: current.isActive("taskList"),
         blockquote: current.isActive("blockquote"),
         codeBlock: current.isActive("codeBlock"),
-        link: String(current.getAttributes("link").href ?? ""),
         align: String(blockAttributes.textAlign ?? "left"),
-        color: String(textStyle.color ?? ""),
-        highlight: String(highlight.color ?? ""),
         canUndo: current.can().undo(),
         canRedo: current.can().redo(),
       };
@@ -512,78 +398,6 @@ export function EditorToolbar({
 
         <div className="toolbar-group">
           <ToolbarButton
-            title="加粗 (Ctrl+B)"
-            active={state.bold}
-            onClick={() => editor.chain().focus().toggleBold().run()}
-          >
-            <Bold size={16} />
-          </ToolbarButton>
-          <ToolbarButton
-            title="斜体 (Ctrl+I)"
-            active={state.italic}
-            onClick={() => editor.chain().focus().toggleItalic().run()}
-          >
-            <Italic size={16} />
-          </ToolbarButton>
-          <ToolbarButton
-            title="下划线 (Ctrl+U)"
-            active={state.underline}
-            onClick={() => editor.chain().focus().toggleUnderline().run()}
-          >
-            <Underline size={16} />
-          </ToolbarButton>
-          <ToolbarButton
-            title="删除线"
-            active={state.strike}
-            onClick={() => editor.chain().focus().toggleStrike().run()}
-          >
-            <Strikethrough size={16} />
-          </ToolbarButton>
-          <ToolbarButton
-            title="行内代码"
-            active={state.code}
-            onClick={() => editor.chain().focus().toggleCode().run()}
-          >
-            <Code size={16} />
-          </ToolbarButton>
-          <ColorControl
-            type="text"
-            value={state.color}
-            onSelect={(value) => {
-              if (!value) {
-                editor.chain().focus().unsetColor().run();
-              } else {
-                editor.chain().focus().setColor(value).run();
-              }
-            }}
-          />
-          <ColorControl
-            type="highlight"
-            value={state.highlight}
-            onSelect={(value) => {
-              if (!value) {
-                editor.chain().focus().unsetHighlight().run();
-              } else {
-                editor
-                  .chain()
-                  .focus()
-                  .setHighlight({ color: value })
-                  .run();
-              }
-            }}
-          />
-          <ToolbarButton
-            title="清除文字样式"
-            onClick={() => editor.chain().focus().unsetAllMarks().run()}
-          >
-            <Eraser size={16} />
-          </ToolbarButton>
-        </div>
-
-        <div className="toolbar-divider" />
-
-        <div className="toolbar-group">
-          <ToolbarButton
             title="左对齐"
             active={state.align === "left"}
             onClick={() => editor.chain().focus().setTextAlign("left").run()}
@@ -644,13 +458,6 @@ export function EditorToolbar({
           >
             <SquareCode size={16} />
           </ToolbarButton>
-          <ToolbarButton
-            title={state.link ? "编辑链接" : "插入链接"}
-            active={Boolean(state.link)}
-            onClick={onInsertLink}
-          >
-            <Link2 size={16} />
-          </ToolbarButton>
         </div>
 
         <div className="toolbar-divider" />
@@ -685,7 +492,6 @@ export function EditorToolbar({
           <Sparkles size={16} />
         </ToolbarButton>
       </div>
-
     </div>
   );
 }

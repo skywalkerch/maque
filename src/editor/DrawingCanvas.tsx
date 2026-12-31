@@ -37,6 +37,15 @@ import {
 import { uid } from "../lib/utils";
 import type { DrawingKind } from "./bridge";
 import {
+  findArrowTargetPort,
+  findConnectionHint,
+  findConnectionPortAt,
+  getCanvasSnapArea,
+  snapBounds,
+  type ConnectionHint,
+  type SnapGuide,
+} from "./board/alignment";
+import {
   BOARD_FILL_COLORS,
   BOARD_STROKE_COLORS,
   MINDMAP_PALETTES,
@@ -44,14 +53,17 @@ import {
   cloneScene,
   createMindmapData,
   exportSceneSvg,
+  getConnectionPorts,
   getElementBounds,
   getSceneBounds,
   hitTestElement,
   hitTestMindmap,
   layoutMindmap,
   parseBoardScene,
+  reconcileArrowBindings,
   resizeElement,
   translateElement,
+  type ArrowBinding,
   type BoardElement,
   type BoardScene,
   type BoardTool,
@@ -105,6 +117,7 @@ type Interaction =
       kind: "draw-arrow";
       pointerId: number;
       start: Point;
+      startBinding?: ArrowBinding;
       snapshot: BoardScene;
       elementId: string;
     }
@@ -480,6 +493,12 @@ function getPercentWidth(value: number) {
   return `${Math.round(value * 100)}%`;
 }
 
+function syncSceneBindings(scene: BoardScene): BoardScene {
+  if (scene.kind !== "board") return scene;
+  const elements = reconcileArrowBindings(scene.elements);
+  return elements === scene.elements ? scene : { ...scene, elements };
+}
+
 export default function DrawingCanvas({
   scene: initialSceneRaw,
   title: initialTitle,
@@ -510,6 +529,9 @@ export default function DrawingCanvas({
   const [panning, setPanning] = useState(false);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
+  const [connectionHint, setConnectionHint] =
+    useState<ConnectionHint | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -563,7 +585,7 @@ export default function DrawingCanvas({
 
   const updateSceneLive = useCallback(
     (updater: (previous: BoardScene) => BoardScene) => {
-      const next = updater(sceneRef.current);
+      const next = syncSceneBindings(updater(sceneRef.current));
       if (next === sceneRef.current) return;
       sceneRef.current = next;
       setScene(next);
@@ -577,7 +599,7 @@ export default function DrawingCanvas({
       recordHistory = true,
     ) => {
       const previous = sceneRef.current;
-      const next = updater(previous);
+      const next = syncSceneBindings(updater(previous));
       if (next === previous) return;
       if (recordHistory) commitSnapshot(cloneScene(previous));
       sceneRef.current = next;
@@ -589,6 +611,43 @@ export default function DrawingCanvas({
   const updateDraft = useCallback((element: BoardElement | null) => {
     draftRef.current = element;
     setDraftElement(element);
+  }, []);
+
+  const updateSnapGuides = useCallback((next: SnapGuide[]) => {
+    setSnapGuides((current) => {
+      if (!current.length && !next.length) return current;
+      if (
+        current.length === next.length &&
+        current.every((guide, index) => {
+          const candidate = next[index];
+          return (
+            guide.axis === candidate.axis &&
+            guide.position === candidate.position &&
+            guide.start === candidate.start &&
+            guide.end === candidate.end &&
+            guide.kind === candidate.kind
+          );
+        })
+      ) {
+        return current;
+      }
+      return next;
+    });
+  }, []);
+
+  const updateConnectionHint = useCallback((next: ConnectionHint | null) => {
+    setConnectionHint((current) => {
+      if (!current && !next) return current;
+      if (
+        current &&
+        next &&
+        current.elementId === next.elementId &&
+        current.port === next.port
+      ) {
+        return current;
+      }
+      return next;
+    });
   }, []);
 
   const restoreSelectionForScene = useCallback((nextScene: BoardScene) => {
@@ -871,6 +930,8 @@ export default function DrawingCanvas({
             ? createMindmapData()
             : previous.mindmap,
       }));
+      setSnapGuides([]);
+      setConnectionHint(null);
       setSelection(null);
       setEditing(null);
       setTool("select");
@@ -929,7 +990,7 @@ export default function DrawingCanvas({
   const saveDrawing = useCallback(() => {
     if (saving) return;
     setSaving(true);
-    const current = sceneRef.current;
+    const current = syncSceneBindings(sceneRef.current);
     const exported = exportSceneSvg(svgRef.current, current, theme);
     onSave({
       kind: current.kind,
@@ -956,6 +1017,13 @@ export default function DrawingCanvas({
     [],
   );
 
+  const getCanvasArea = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return undefined;
+    const rect = stage.getBoundingClientRect();
+    return getCanvasSnapArea(viewportRef.current, rect.width, rect.height);
+  }, []);
+
   const handleInteractionMove = useCallback(
     (event: PointerEvent, interaction: Interaction) => {
       if (interaction.kind === "pan") {
@@ -971,7 +1039,11 @@ export default function DrawingCanvas({
         return;
       }
       const world = toWorld(event.clientX, event.clientY);
+      const currentElements = sceneRef.current.elements;
+      const zoom = viewportRef.current.zoom;
+      const snapThreshold = 7 / zoom;
       if (interaction.kind === "freehand") {
+        updateSnapGuides([]);
         const { id } = interaction;
         const current = sceneRef.current;
         const existing = current.elements.find(
@@ -1003,19 +1075,51 @@ export default function DrawingCanvas({
         return;
       }
       if (interaction.kind === "draw-shape") {
-        let width = Math.abs(world.x - interaction.start.x);
-        let height = Math.abs(world.y - interaction.start.y);
+        let pointerX = world.x;
+        let pointerY = world.y;
+        if (!event.shiftKey) {
+          const tentativeWidth = Math.abs(world.x - interaction.start.x);
+          const tentativeHeight = Math.abs(world.y - interaction.start.y);
+          const snap = snapBounds(
+            {
+              x:
+                world.x < interaction.start.x
+                  ? interaction.start.x - tentativeWidth
+                  : interaction.start.x,
+              y:
+                world.y < interaction.start.y
+                  ? interaction.start.y - tentativeHeight
+                  : interaction.start.y,
+              width: tentativeWidth,
+              height: tentativeHeight,
+            },
+            currentElements,
+            {
+              threshold: snapThreshold,
+              xSides: [world.x < interaction.start.x ? "start" : "end"],
+              ySides: [world.y < interaction.start.y ? "start" : "end"],
+              canvas: getCanvasArea(),
+            },
+          );
+          pointerX += snap.xOffset;
+          pointerY += snap.yOffset;
+          updateSnapGuides(snap.guides);
+        } else {
+          updateSnapGuides([]);
+        }
+        let width = Math.abs(pointerX - interaction.start.x);
+        let height = Math.abs(pointerY - interaction.start.y);
         if (event.shiftKey) {
           const size = Math.max(width, height);
           width = size;
           height = size;
         }
         const x =
-          world.x < interaction.start.x
+          pointerX < interaction.start.x
             ? interaction.start.x - width
             : interaction.start.x;
         const y =
-          world.y < interaction.start.y
+          pointerY < interaction.start.y
             ? interaction.start.y - height
             : interaction.start.y;
         const fill =
@@ -1043,28 +1147,71 @@ export default function DrawingCanvas({
         return;
       }
       if (interaction.kind === "draw-arrow") {
+        const target = findArrowTargetPort(currentElements, world, zoom);
+        const end = target?.point ?? world;
+        const endBinding = target
+          ? { elementId: target.elementId, port: target.port }
+          : undefined;
         updateDraft({
           id: interaction.elementId,
           type: "arrow",
           startX: interaction.start.x,
           startY: interaction.start.y,
-          endX: world.x,
-          endY: world.y,
+          endX: end.x,
+          endY: end.y,
           color: strokeColor,
           width: strokeWidth,
+          ...(interaction.startBinding
+            ? { startBinding: interaction.startBinding }
+            : {}),
+          ...(endBinding ? { endBinding } : {}),
         });
+        if (target) {
+          updateConnectionHint({
+            elementId: target.elementId,
+            port: target.port,
+          });
+        } else {
+          updateConnectionHint(findConnectionHint(currentElements, world, zoom));
+        }
+        updateSnapGuides([]);
         return;
       }
       if (interaction.kind === "move") {
-        const dx = world.x - interaction.start.x;
-        const dy = world.y - interaction.start.y;
+        const rawDx = world.x - interaction.start.x;
+        const rawDy = world.y - interaction.start.y;
         if (
           !interaction.changed &&
-          Math.hypot(dx, dy) * viewportRef.current.zoom < 2.2
+          Math.hypot(rawDx, rawDy) * zoom < 2.2
         ) {
           return;
         }
         interaction.changed = true;
+        let dx = rawDx;
+        let dy = rawDy;
+        if (interaction.original.type === "arrow") {
+          updateSnapGuides([]);
+          updateConnectionHint(null);
+        } else {
+          const originalBounds = getElementBounds(interaction.original);
+          const snap = snapBounds(
+            {
+              x: originalBounds.x + rawDx,
+              y: originalBounds.y + rawDy,
+              width: originalBounds.width,
+              height: originalBounds.height,
+            },
+            currentElements,
+            {
+              threshold: snapThreshold,
+              excludeIds: new Set([interaction.id]),
+              canvas: getCanvasArea(),
+            },
+          );
+          dx += snap.xOffset;
+          dy += snap.yOffset;
+          updateSnapGuides(snap.guides);
+        }
         updateSceneLive((previous) => ({
           ...previous,
           elements: previous.elements.map((element) =>
@@ -1076,15 +1223,35 @@ export default function DrawingCanvas({
         return;
       }
       if (interaction.kind === "resize") {
-        const dx = world.x - interaction.start.x;
-        const dy = world.y - interaction.start.y;
+        const rawDx = world.x - interaction.start.x;
+        const rawDy = world.y - interaction.start.y;
         if (
           !interaction.changed &&
-          Math.hypot(dx, dy) * viewportRef.current.zoom < 1.4
+          Math.hypot(rawDx, rawDy) * zoom < 1.4
         ) {
           return;
         }
         interaction.changed = true;
+        const raw = resizeElement(
+          interaction.originalElement,
+          interaction.original,
+          interaction.handle,
+          rawDx,
+          rawDy,
+        );
+        const snap = snapBounds(
+          getElementBounds(raw),
+          currentElements,
+          {
+            threshold: snapThreshold,
+            xSides: [interaction.handle.includes("e") ? "end" : "start"],
+            ySides: [interaction.handle.includes("s") ? "end" : "start"],
+            excludeIds: new Set([interaction.id]),
+          },
+        );
+        const dx = rawDx + snap.xOffset;
+        const dy = rawDy + snap.yOffset;
+        updateSnapGuides(snap.guides);
         updateSceneLive((previous) => ({
           ...previous,
           elements: previous.elements.map((element) =>
@@ -1103,12 +1270,15 @@ export default function DrawingCanvas({
     },
     [
       fillColor,
+      getCanvasArea,
       setViewportState,
       strokeColor,
       strokeWidth,
       toWorld,
+      updateConnectionHint,
       updateDraft,
       updateSceneLive,
+      updateSnapGuides,
     ],
   );
 
@@ -1168,10 +1338,19 @@ export default function DrawingCanvas({
       ) {
         commitSnapshot(interaction.snapshot);
       }
+      updateConnectionHint(null);
+      updateSnapGuides([]);
       setPanning(false);
       interactionRef.current = null;
     },
-    [commitSnapshot, startEditing, updateDraft, updateSceneLive],
+    [
+      commitSnapshot,
+      startEditing,
+      updateConnectionHint,
+      updateDraft,
+      updateSceneLive,
+      updateSnapGuides,
+    ],
   );
 
   const beginInteraction = useCallback(
@@ -1217,6 +1396,8 @@ export default function DrawingCanvas({
     if (editingRef.current) {
       commitEditing();
     }
+    updateSnapGuides([]);
+    updateConnectionHint(null);
     const currentViewport = viewportRef.current;
     const shouldPan =
       event.button === 1 ||
@@ -1244,6 +1425,33 @@ export default function DrawingCanvas({
     }
 
     const current = sceneRef.current;
+    const portTarget =
+      tool === "select" || tool === "arrow"
+        ? findConnectionPortAt(
+            current.elements,
+            world,
+            currentViewport.zoom,
+          )
+        : null;
+    if (portTarget) {
+      setSelection({ type: "element", id: portTarget.elementId });
+      updateConnectionHint({
+        elementId: portTarget.elementId,
+        port: portTarget.port,
+      });
+      beginInteraction({
+        kind: "draw-arrow",
+        pointerId: event.pointerId,
+        start: portTarget.point,
+        startBinding: {
+          elementId: portTarget.elementId,
+          port: portTarget.port,
+        },
+        snapshot: cloneScene(current),
+        elementId: uid(),
+      });
+      return;
+    }
     if (tool === "pen") {
       const id = uid();
       const point: Point = {
@@ -1335,6 +1543,30 @@ export default function DrawingCanvas({
     });
   };
 
+  const handleStagePointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (interactionRef.current || editingRef.current) return;
+    if (sceneRef.current.kind !== "board") return;
+    if (tool === "hand" || spaceHeld) {
+      updateConnectionHint(null);
+      return;
+    }
+    const world = toWorld(event.clientX, event.clientY);
+    updateConnectionHint(
+      findConnectionHint(
+        sceneRef.current.elements,
+        world,
+        viewportRef.current.zoom,
+      ),
+    );
+  };
+
+  const handleStagePointerLeave = () => {
+    if (interactionRef.current || editingRef.current) return;
+    updateConnectionHint(null);
+  };
+
   const handleStageDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     const world = toWorld(event.clientX, event.clientY);
     if (activeKind === "mindmap") {
@@ -1359,6 +1591,8 @@ export default function DrawingCanvas({
   ) => {
     event.stopPropagation();
     event.preventDefault();
+    updateSnapGuides([]);
+    updateConnectionHint(null);
     if (!selection || selection.type !== "element") return;
     const element = sceneRef.current.elements.find(
       (item) => item.id === selection.id,
@@ -1525,6 +1759,8 @@ export default function DrawingCanvas({
         } else if (tool !== "select") {
           setTool("select");
         }
+        updateConnectionHint(null);
+        updateSnapGuides([]);
         return;
       }
       if (sceneRef.current.kind === "mindmap") {
@@ -1588,6 +1824,26 @@ export default function DrawingCanvas({
     () => (selectedBoardElement ? getElementBounds(selectedBoardElement) : null),
     [selectedBoardElement],
   );
+
+  const visiblePortElements = useMemo(() => {
+    if (activeKind !== "board" || editing) return [];
+    const ids = new Set<string>();
+    if (selection?.type === "element") ids.add(selection.id);
+    if (connectionHint) ids.add(connectionHint.elementId);
+    if (draftElement?.type === "arrow" && draftElement.startBinding) {
+      ids.add(draftElement.startBinding.elementId);
+    }
+    return scene.elements.filter(
+      (element) => element.type !== "arrow" && ids.has(element.id),
+    );
+  }, [
+    activeKind,
+    connectionHint,
+    draftElement,
+    editing,
+    scene.elements,
+    selection,
+  ]);
 
   const selectedMindNode = useMemo(() => {
     if (!selection || selection.type !== "node") return null;
@@ -1697,7 +1953,9 @@ export default function DrawingCanvas({
         ? "is-hand"
         : activeKind === "mindmap"
           ? "is-select"
-          : `tool-${tool}`;
+          : connectionHint?.port && tool === "select"
+            ? "is-port"
+            : `tool-${tool}`;
 
   return (
     <div className="drawing-canvas-shell board-editor">
@@ -1788,6 +2046,8 @@ export default function DrawingCanvas({
           className={`drawing-stage ${cursorClass}`}
           style={patternStyle}
           onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerLeave={handleStagePointerLeave}
           onDoubleClick={handleStageDoubleClick}
         >
           <svg ref={svgRef} className="drawing-svg">
@@ -1863,6 +2123,68 @@ export default function DrawingCanvas({
                     }
                   />
                 ))}
+              </div>
+            )}
+
+          {activeKind === "board" &&
+            (snapGuides.length > 0 || visiblePortElements.length > 0) && (
+              <div
+                className="board-live-overlay"
+                data-live-only
+                aria-hidden="true"
+              >
+                {snapGuides.map((guide, index) => {
+                  const style: CSSProperties =
+                    guide.axis === "x"
+                      ? {
+                          left: guide.position * viewport.zoom + viewport.x,
+                          top: guide.start * viewport.zoom + viewport.y,
+                          height: Math.max(
+                            1,
+                            (guide.end - guide.start) * viewport.zoom,
+                          ),
+                        }
+                      : {
+                          top: guide.position * viewport.zoom + viewport.y,
+                          left: guide.start * viewport.zoom + viewport.x,
+                          width: Math.max(
+                            1,
+                            (guide.end - guide.start) * viewport.zoom,
+                          ),
+                        };
+                  return (
+                    <span
+                      key={`guide-${guide.axis}-${guide.position}-${index}`}
+                      className={`board-guide-line ${
+                        guide.axis === "x" ? "is-vertical" : "is-horizontal"
+                      } ${guide.kind === "canvas" ? "is-canvas" : ""}`}
+                      style={style}
+                    />
+                  );
+                })}
+                {visiblePortElements.flatMap((element) =>
+                  getConnectionPorts(element).map(({ port, point }) => {
+                    const active =
+                      connectionHint?.elementId === element.id &&
+                      connectionHint.port === port;
+                    const anchored =
+                      draftElement?.type === "arrow" &&
+                      draftElement.startBinding?.elementId === element.id &&
+                      draftElement.startBinding.port === port;
+                    return (
+                      <span
+                        key={`${element.id}-${port}`}
+                        className={`board-connection-port ${
+                          active ? "is-active" : ""
+                        } ${anchored && !active ? "is-anchored" : ""}`}
+                        style={{
+                          left: point.x * viewport.zoom + viewport.x,
+                          top: point.y * viewport.zoom + viewport.y,
+                        }}
+                      />
+                    );
+                  }),
+                )}
               </div>
             )}
 

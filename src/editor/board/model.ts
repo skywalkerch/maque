@@ -25,6 +25,13 @@ export interface Bounds {
   height: number;
 }
 
+export type ConnectionPort = "top" | "right" | "bottom" | "left";
+
+export interface ArrowBinding {
+  elementId: string;
+  port: ConnectionPort;
+}
+
 interface BaseElement {
   id: string;
 }
@@ -68,6 +75,8 @@ export interface ArrowElement extends BaseElement {
   endY: number;
   color: string;
   width: number;
+  startBinding?: ArrowBinding;
+  endBinding?: ArrowBinding;
 }
 
 export type BoardElement =
@@ -202,6 +211,32 @@ function normalizePoint(value: unknown): Point | null {
   };
 }
 
+const CONNECTION_PORTS: readonly ConnectionPort[] = [
+  "top",
+  "right",
+  "bottom",
+  "left",
+];
+
+export function isConnectionPort(value: unknown): value is ConnectionPort {
+  return (
+    typeof value === "string" &&
+    (CONNECTION_PORTS as readonly string[]).includes(value)
+  );
+}
+
+function normalizeBinding(value: unknown): ArrowBinding | undefined {
+  if (
+    !isRecord(value) ||
+    typeof value.elementId !== "string" ||
+    !value.elementId
+  ) {
+    return undefined;
+  }
+  if (!isConnectionPort(value.port)) return undefined;
+  return { elementId: value.elementId, port: value.port };
+}
+
 function normalizeElement(value: unknown): BoardElement | null {
   if (!isRecord(value) || typeof value.id !== "string") return null;
   if (value.type === "freehand") {
@@ -250,6 +285,8 @@ function normalizeElement(value: unknown): BoardElement | null {
     };
   }
   if (value.type === "arrow") {
+    const startBinding = normalizeBinding(value.startBinding);
+    const endBinding = normalizeBinding(value.endBinding);
     return {
       id: value.id,
       type: "arrow",
@@ -259,6 +296,8 @@ function normalizeElement(value: unknown): BoardElement | null {
       endY: Number(value.endY) || 0,
       color: String(value.color || "#26312d"),
       width: Math.max(1, Number(value.width) || 2.5),
+      ...(startBinding ? { startBinding } : {}),
+      ...(endBinding ? { endBinding } : {}),
     };
   }
   return null;
@@ -417,11 +456,12 @@ export function parseBoardScene(
     const data = JSON.parse(raw) as unknown;
     if (!isRecord(data)) return createDefaultScene(kind);
     if (data.version === 1) {
-      const elements = Array.isArray(data.elements)
+      const parsedElements = Array.isArray(data.elements)
         ? data.elements
             .map(normalizeElement)
             .filter((element): element is BoardElement => Boolean(element))
         : [];
+      const elements = reconcileArrowBindings(parsedElements);
       return {
         version: 1,
         kind: data.kind === "mindmap" ? "mindmap" : kind,
@@ -480,6 +520,96 @@ export function getElementBounds(element: BoardElement): Bounds {
   };
 }
 
+export function getConnectionPorts(
+  element: BoardElement,
+): Array<{ port: ConnectionPort; point: Point }> {
+  if (element.type === "arrow") return [];
+  const bounds = getElementBounds(element);
+  const left = bounds.x;
+  const right = bounds.x + bounds.width;
+  const top = bounds.y;
+  const bottom = bounds.y + bounds.height;
+  const centerX = left + bounds.width / 2;
+  const centerY = top + bounds.height / 2;
+  return [
+    { port: "top", point: { x: centerX, y: top } },
+    { port: "right", point: { x: right, y: centerY } },
+    { port: "bottom", point: { x: centerX, y: bottom } },
+    { port: "left", point: { x: left, y: centerY } },
+  ];
+}
+
+export function getConnectionPortPoint(
+  element: BoardElement,
+  port: ConnectionPort,
+): Point | null {
+  return (
+    getConnectionPorts(element).find((item) => item.port === port)?.point ?? null
+  );
+}
+
+export function reconcileArrowBindings(
+  elements: BoardElement[],
+): BoardElement[] {
+  const targets = new Map<string, BoardElement>();
+  for (const element of elements) {
+    if (element.type !== "arrow") targets.set(element.id, element);
+  }
+
+  let changed = false;
+  const nextElements = elements.map((element) => {
+    if (element.type !== "arrow") return element;
+
+    const startTarget = element.startBinding
+      ? targets.get(element.startBinding.elementId)
+      : undefined;
+    const endTarget = element.endBinding
+      ? targets.get(element.endBinding.elementId)
+      : undefined;
+    const startBinding = startTarget ? element.startBinding : undefined;
+    const endBinding = endTarget ? element.endBinding : undefined;
+
+    let startX = element.startX;
+    let startY = element.startY;
+    let endX = element.endX;
+    let endY = element.endY;
+    let arrowChanged =
+      startBinding !== element.startBinding ||
+      endBinding !== element.endBinding;
+
+    if (startBinding && startTarget) {
+      const point = getConnectionPortPoint(startTarget, startBinding.port);
+      if (point && (point.x !== startX || point.y !== startY)) {
+        startX = point.x;
+        startY = point.y;
+        arrowChanged = true;
+      }
+    }
+    if (endBinding && endTarget) {
+      const point = getConnectionPortPoint(endTarget, endBinding.port);
+      if (point && (point.x !== endX || point.y !== endY)) {
+        endX = point.x;
+        endY = point.y;
+        arrowChanged = true;
+      }
+    }
+
+    if (!arrowChanged) return element;
+    changed = true;
+    return {
+      ...element,
+      startX,
+      startY,
+      endX,
+      endY,
+      startBinding,
+      endBinding,
+    };
+  });
+
+  return changed ? nextElements : elements;
+}
+
 export function translateElement(
   element: BoardElement,
   dx: number,
@@ -497,11 +627,14 @@ export function translateElement(
   }
   if (element.type === "arrow") {
     return {
-      ...element,
+      id: element.id,
+      type: "arrow",
       startX: element.startX + dx,
       startY: element.startY + dy,
       endX: element.endX + dx,
       endY: element.endY + dy,
+      color: element.color,
+      width: element.width,
     };
   }
   return { ...element, x: element.x + dx, y: element.y + dy };

@@ -3,13 +3,14 @@ import { useEditorState, type Editor } from "@tiptap/react";
 import {
   Bold,
   Code,
-  Highlighter,
+  Eraser,
   Italic,
   Link2,
   Strikethrough,
   Underline,
 } from "lucide-react";
 import { cn } from "../../lib/utils";
+import { ColorControl } from "./ColorControl";
 
 export function SelectionBubbleMenu({
   editor,
@@ -20,14 +21,20 @@ export function SelectionBubbleMenu({
 }) {
   const state = useEditorState({
     editor,
-    selector: ({ editor: current }) => ({
-      bold: current.isActive("bold"),
-      italic: current.isActive("italic"),
-      underline: current.isActive("underline"),
-      strike: current.isActive("strike"),
-      code: current.isActive("code"),
-      highlight: current.isActive("highlight"),
-    }),
+    selector: ({ editor: current }) => {
+      const textStyle = current.getAttributes("textStyle");
+      const highlight = current.getAttributes("highlight");
+      return {
+        bold: current.isActive("bold"),
+        italic: current.isActive("italic"),
+        underline: current.isActive("underline"),
+        strike: current.isActive("strike"),
+        code: current.isActive("code"),
+        color: String(textStyle.color ?? ""),
+        highlight: String(highlight.color ?? ""),
+        link: String(current.getAttributes("link").href ?? ""),
+      };
+    },
   });
 
   return (
@@ -88,24 +95,41 @@ export function SelectionBubbleMenu({
       >
         <Code size={15} />
       </button>
+      <span className="bubble-divider" />
+      <ColorControl
+        type="text"
+        value={state.color}
+        onSelect={(value) => {
+          if (!value) {
+            editor.chain().focus().unsetColor().run();
+          } else {
+            editor.chain().focus().setColor(value).run();
+          }
+        }}
+      />
+      <ColorControl
+        type="highlight"
+        value={state.highlight}
+        onSelect={(value) => {
+          if (!value) {
+            editor.chain().focus().unsetHighlight().run();
+          } else {
+            editor.chain().focus().setHighlight({ color: value }).run();
+          }
+        }}
+      />
       <button
         type="button"
-        className={cn(state.highlight && "active")}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() =>
-          editor
-            .chain()
-            .focus()
-            .toggleHighlight({ color: "#fff2a8" })
-            .run()
-        }
-        title="高亮"
+        onClick={() => editor.chain().focus().unsetAllMarks().run()}
+        title="清除文字样式"
       >
-        <Highlighter size={15} />
+        <Eraser size={15} />
       </button>
       <span className="bubble-divider" />
       <button
         type="button"
+        className={cn(state.link && "active")}
         onMouseDown={(event) => event.preventDefault()}
         onClick={onInsertLink}
         title="链接"
