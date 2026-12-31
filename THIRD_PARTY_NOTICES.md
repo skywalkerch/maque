@@ -10,6 +10,7 @@
 - 运行时图标统一由 `@ant-design/icons` 依赖包提供，少量无内置对应形状的图标使用 Ant Design `Icon` 组件包装项目自绘矢量。
 - 字体由 `@fontsource-variable/noto-sans-sc` 与 `@fontsource-variable/outfit` 依赖包提供，遵循 SIL Open Font License 1.1；仓库内未复制系统字体或其他第三方字体文件。
 - 仓库内没有第三方图片、音频、视频、PDF、Draw.io 模板或设计文件；已移除项目脚手架遗留的模板图标。
+- `src-tauri/windows/nsis/installer.nsi` 与 `src-tauri/windows/msi/main.wxs` 基于 Tauri CLI 2.13.1 的安装器模板修改，遵循 Apache-2.0 OR MIT 许可证。
 - 演示与导出内容中的示例文字、图表定义、画板内容均为本项目编写或由用户本地生成。
 
 ## 前端运行时依赖

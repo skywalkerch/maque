@@ -140,14 +140,16 @@
 # 1. 同步三个文件的版本号：package.json、src-tauri/tauri.conf.json、src-tauri/Cargo.toml
 # 2. 提交版本
 git add -A
-git commit -m "release: v0.3.0"
+git commit -m "release: v0.3.1"
 git push
 # 3. 打标签并推送，触发自动构建与发布
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.3.1
+git push origin v0.3.1
 ```
 
 正式版本发布必须以版本标签为准：每次发布都必须打标签并推送，未打标签不会创建 GitHub Release。
+
+Windows 安装器默认安装到 ASCII 目录：NSIS 为 `%LOCALAPPDATA%\maque`，MSI 为 `Program Files\maque`；从 0.3.0 及更早版本的默认中文目录升级时会自动迁移，用户自定义的安装目录保持不变。
 
 也可以在 GitHub Actions 页面手动运行 `workflow_dispatch`，但它只构建并上传工作流产物（Artifacts），不会更新 Releases 页面。如果最新提交只在 `main` 分支上、没有推送新的 `v*` 标签，远程 Release 就不会出现对应版本的安装包。
 

@@ -618,3 +618,7 @@
 - 2026-12-31：实现双栏模型弹层时发现 Ant Design 6 的 Popover 实际容器类名为 `.ant-popover-container`，旧版 `.ant-popover-inner` 样式不再生效；同时 `autoAdjustOverflow` 在类型定义中要求 `0 | 1`，传入布尔值会导致 TypeScript 构建失败。
   - 纠偏：按实际 DOM 覆盖 `.ant-popover-container` 的 padding、背景、圆角与阴影，使用 `autoAdjustOverflow={{ adjustX: 0, adjustY: 1 }}`，并通过 `align` 偏移将弹层定位在触发器上方。
   - 防复发规则：更换 Ant Design 大版本后定制浮层前必须核对实际渲染 DOM 与当前安装包类型定义；不得沿用旧版本类名或凭记忆写布尔类型到数字枚举属性。
+
+- 2026-12-31：用户要求新版本安装目录改为 ASCII 的 `maque`，并指出自动更新需要确认可用；同时发现 Tauri 模板文件若以 UTF-16 保存会被 `tauri build` 当作非 UTF-8 模板读取。
+  - 纠偏：保留 `productName` 中文显示名，新增自定义 NSIS/MSI 模板仅把安装目录改为 `maque`；NSIS 识别旧中文默认目录并迁移清理，用户自定义目录保持不变；WiX 移除旧 `INSTALLDIR` 注册表搜索，避免升级仍落到中文目录。自动更新在 Windows 安装结束后改为先从卸载注册表解析新安装位置再启动，失败时才回退旧路径和 `%LOCALAPPDATA%\maque\maque.exe`，避免迁移后重启旧版本或无法重启。
+  - 防复发规则：Windows 安装器模板必须保存为 UTF-8（无 BOM），自定义模板后必须在本地 `tauri build` 生成文件中核对 `$INSTDIR`/`Directory Name` 为 `maque`；任何改变安装目录的版本都必须回归从旧目录静默升级并确认新版进程从新目录启动。

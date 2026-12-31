@@ -944,7 +944,29 @@ try {{
   {install_step}
 }} catch {{}}
 Start-Sleep -Milliseconds 900
-if (Test-Path -LiteralPath $appPath) {{ Start-Process -FilePath $appPath | Out-Null }}
+$candidates = @()
+foreach ($key in @(
+  'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\麻雀文档',
+  'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\麻雀文档',
+  'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\maque',
+  'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\maque'
+)) {{
+  $location = (Get-ItemProperty -LiteralPath $key -Name InstallLocation -ErrorAction SilentlyContinue).InstallLocation
+  if ($location) {{
+    $location = $location.Trim().Trim('"').TrimEnd('\')
+    if ($location) {{ $candidates += (Join-Path $location 'maque.exe') }}
+  }}
+}}
+$candidates += $appPath
+$candidates += (Join-Path $env:LOCALAPPDATA 'maque\maque.exe')
+foreach ($candidate in $candidates) {{
+  if (Test-Path -LiteralPath $candidate) {{
+    try {{
+      Start-Process -FilePath $candidate | Out-Null
+      break
+    }} catch {{}}
+  }}
+}}
 Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 "#,
         pid = std::process::id(),
