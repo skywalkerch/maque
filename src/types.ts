@@ -216,6 +216,7 @@ export interface SnapshotInput {
 
 export type ThemeMode = "light" | "dark" | "system";
 export type FontFamilyId = "rounded" | "pingfang" | "system";
+export type UpdateDownloadSource = "auto" | "github" | "custom";
 
 export interface EditorSettings {
   theme: ThemeMode;
@@ -229,6 +230,63 @@ export interface EditorSettings {
   aiBaseUrl: string;
   aiModel: string;
   aiApiKey: string;
+  autoCheckUpdates: boolean;
+  updateDownloadSource: UpdateDownloadSource;
+  updateCustomMirror: string;
+}
+
+export type UpdateCheckStatus =
+  | "idle"
+  | "checking"
+  | "up-to-date"
+  | "available"
+  | "downloading"
+  | "downloaded"
+  | "installing"
+  | "error";
+
+export interface UpdateAsset {
+  name: string;
+  size: number;
+  sha256: string | null;
+  installKind: string;
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  tagName: string;
+  releaseName: string;
+  publishedAt: string | null;
+  notes: string;
+  releaseUrl: string;
+  asset: UpdateAsset | null;
+  hasUpdate: boolean;
+  checkedAt: number;
+}
+
+export interface UpdateDownloadProgress {
+  assetName: string;
+  downloaded: number;
+  total: number;
+  percent: number;
+  phase: "probing" | "downloading" | "verifying";
+  source: string;
+  mirror: string | null;
+}
+
+export interface UpdateDownloadResult {
+  version: string;
+  assetName: string;
+  fileSize: number;
+  sha256: string;
+  source: string;
+  mirror: string | null;
+}
+
+export interface UpdateInstallResult {
+  message: string;
+  autoRestart: boolean;
 }
 
 export type Navigation =

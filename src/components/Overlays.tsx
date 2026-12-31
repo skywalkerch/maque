@@ -7,9 +7,13 @@ import {
   useState,
 } from "react";
 import {
+  AlertCircle,
   Check,
+  CheckCircle2,
   Clock3,
+  Download,
   FileText,
+  Globe,
   History,
   Info,
   Keyboard,
@@ -17,9 +21,11 @@ import {
   Monitor,
   Moon,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Search,
+  ShieldCheck,
   Sparkles,
   StickyNote,
   Sun,
@@ -854,12 +860,24 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   const settings = useAppStore((state) => state.settings);
   const updateSetting = useAppStore((state) => state.updateSetting);
   const showToast = useAppStore((state) => state.showToast);
+  const appVersion = useAppStore((state) => state.appVersion);
+  const updateInfo = useAppStore((state) => state.updateInfo);
+  const updateStatus = useAppStore((state) => state.updateStatus);
+  const updateError = useAppStore((state) => state.updateError);
+  const lastUpdateCheckAt = useAppStore(
+    (state) => state.lastUpdateCheckAt,
+  );
+  const checkForUpdates = useAppStore((state) => state.checkForUpdates);
+  const openUpdateDialog = useAppStore((state) => state.openUpdateDialog);
   const [tab, setTab] = useState<
-    "appearance" | "editor" | "ai" | "shortcuts" | "about"
+    "appearance" | "editor" | "ai" | "shortcuts" | "update" | "about"
   >("appearance");
   const [aiBaseUrl, setAiBaseUrl] = useState(settings.aiBaseUrl);
   const [aiModel, setAiModel] = useState(settings.aiModel);
   const [aiApiKey, setAiApiKey] = useState(settings.aiApiKey);
+  const [updateCustomMirror, setUpdateCustomMirror] = useState(
+    settings.updateCustomMirror,
+  );
 
   useEffect(() => {
     setAiBaseUrl(settings.aiBaseUrl);
@@ -872,6 +890,10 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     setAiApiKey(settings.aiApiKey);
   }, [settings.aiApiKey]);
+
+  useEffect(() => {
+    setUpdateCustomMirror(settings.updateCustomMirror);
+  }, [settings.updateCustomMirror]);
 
   const commitAiSettings = () => {
     const nextBaseUrl = aiBaseUrl.trim() || DEFAULT_SETTINGS.aiBaseUrl;
@@ -887,15 +909,52 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
       void updateSetting("aiApiKey", nextApiKey);
     }
   };
+
+  const commitUpdateSettings = async () => {
+    const nextMirror = updateCustomMirror.trim();
+    if (nextMirror !== settings.updateCustomMirror) {
+      await updateSetting("updateCustomMirror", nextMirror);
+    }
+  };
+
   const handleClose = () => {
     commitAiSettings();
+    void commitUpdateSettings();
     onClose();
+  };
+
+  const handleCheckUpdate = async () => {
+    await commitUpdateSettings();
+    await checkForUpdates({ manual: true });
+  };
+
+  const openFoundUpdate = () => {
+    handleClose();
+    openUpdateDialog();
   };
 
   const themes = [
     { value: "light" as const, label: "浅色", icon: Sun },
     { value: "dark" as const, label: "深色", icon: Moon },
     { value: "system" as const, label: "跟随系统", icon: Monitor },
+  ];
+
+  const updateSources = [
+    {
+      value: "auto" as const,
+      label: "自动选择镜像",
+      description: "优先探测可用 GitHub 镜像，全部不可用时回退 GitHub 官方直连。",
+    },
+    {
+      value: "github" as const,
+      label: "GitHub 官方",
+      description: "直接连接 GitHub，适合网络能够稳定访问 GitHub 的环境。",
+    },
+    {
+      value: "custom" as const,
+      label: "自定义镜像",
+      description: "填写自己的 GitHub 代理前缀，失败时自动回退内置镜像与官方线路。",
+    },
   ];
 
   const resetDefaults = async () => {
@@ -960,6 +1019,14 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
           >
             <Keyboard size={15} />
             快捷键
+          </button>
+          <button
+            type="button"
+            className={cn(tab === "update" && "active")}
+            onClick={() => setTab("update")}
+          >
+            <Download size={15} />
+            更新
           </button>
           <button
             type="button"
@@ -1232,13 +1299,184 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
             </>
           )}
 
+          {tab === "update" && (
+            <>
+              <h3>版本更新</h3>
+              <div className="update-check-card">
+                <div className="update-check-mark">
+                  <Download size={19} />
+                </div>
+                <div className="update-check-copy">
+                  <strong>
+                    麻雀文档 <span>v{appVersion || "…"}</span>
+                  </strong>
+                  <span>
+                    {updateStatus === "up-to-date" && lastUpdateCheckAt
+                      ? `已是最新版本 · ${formatDateTime(lastUpdateCheckAt)} 检查`
+                      : lastUpdateCheckAt
+                        ? `上次检查 ${formatDateTime(lastUpdateCheckAt)}`
+                        : "默认在应用启动后自动检查 GitHub Release"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => void handleCheckUpdate()}
+                  disabled={
+                    updateStatus === "checking" ||
+                    updateStatus === "downloading" ||
+                    updateStatus === "installing"
+                  }
+                >
+                  {updateStatus === "checking" ? (
+                    <LoaderCircle size={14} className="spin" />
+                  ) : (
+                    <RefreshCw size={14} />
+                  )}
+                  {updateStatus === "checking" ? "检查中…" : "检查更新"}
+                </button>
+              </div>
+
+              {updateStatus === "checking" && (
+                <div className="update-result-line">
+                  <LoaderCircle size={15} className="spin" />
+                  <span>正在连接 GitHub Release 与可用镜像…</span>
+                </div>
+              )}
+
+              {updateStatus === "up-to-date" && (
+                <div className="update-result-line success">
+                  <CheckCircle2 size={15} />
+                  <span>当前已是最新版本</span>
+                </div>
+              )}
+
+              {updateInfo?.hasUpdate &&
+                updateStatus !== "checking" &&
+                updateStatus !== "up-to-date" && (
+                  <div className="update-available-card">
+                    <div className="update-available-copy">
+                      <span className="update-available-eyebrow">
+                        发现新版本
+                      </span>
+                      <strong>v{updateInfo.latestVersion}</strong>
+                      <span>{updateInfo.releaseName}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="button primary"
+                      onClick={openFoundUpdate}
+                    >
+                      查看更新
+                    </button>
+                  </div>
+                )}
+
+              {(updateStatus === "downloading" ||
+                updateStatus === "downloaded" ||
+                updateStatus === "installing") && (
+                <div className="update-result-line">
+                  <LoaderCircle size={15} className="spin" />
+                  <span>
+                    {updateStatus === "downloading"
+                      ? "正在下载更新包…"
+                      : updateStatus === "installing"
+                        ? "正在安装更新并准备重启…"
+                        : "更新包已下载，等待安装"}
+                  </span>
+                </div>
+              )}
+
+              {updateStatus === "error" && updateError && (
+                <div className="update-result-line error">
+                  <AlertCircle size={15} />
+                  <span>{updateError}</span>
+                </div>
+              )}
+
+              <SettingRow
+                label="自动检查更新"
+                description="启动后自动检查 GitHub Release，发现新版本时提示下载"
+              >
+                <Switch
+                  checked={settings.autoCheckUpdates}
+                  onChange={(checked) => {
+                    void updateSetting("autoCheckUpdates", checked);
+                    if (checked) {
+                      void checkForUpdates({ manual: false });
+                    }
+                  }}
+                  aria-label="自动检查更新"
+                />
+              </SettingRow>
+
+              <h3 className="settings-heading-icon">
+                <Globe size={14} />
+                下载线路
+              </h3>
+              <div className="update-source-options">
+                {updateSources.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    className={cn(
+                      "update-source-option",
+                      settings.updateDownloadSource === item.value && "active",
+                    )}
+                    onClick={() =>
+                      void updateSetting("updateDownloadSource", item.value)
+                    }
+                  >
+                    <span className="update-source-radio">
+                      {settings.updateDownloadSource === item.value && (
+                        <Check size={11} />
+                      )}
+                    </span>
+                    <span className="update-source-copy">
+                      <strong>{item.label}</strong>
+                      <small>{item.description}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {settings.updateDownloadSource === "custom" && (
+                <label className="field ai-setting-field update-mirror-field">
+                  <span>自定义 GitHub 镜像</span>
+                  <input
+                    value={updateCustomMirror}
+                    onChange={(event) =>
+                      setUpdateCustomMirror(event.target.value)
+                    }
+                    onBlur={() => void commitUpdateSettings()}
+                    placeholder="https://gh-proxy.com/"
+                    spellCheck={false}
+                  />
+                  <small className="field-hint">
+                    默认将镜像前缀拼接到 GitHub 下载地址前；也可以使用{" "}
+                    <code>{"{url}"}</code> 占位符指定完整模板。
+                  </small>
+                </label>
+              )}
+
+              <div className="settings-note update-policy-note">
+                <ShieldCheck size={16} />
+                <span>
+                  自动模式会优先探测可用的 GitHub 镜像，全部不可用时才回退 GitHub 官方直连，适合无法直接访问 GitHub 的网络环境。更新包下载完成后会校验 SHA-256，再静默安装并重启；新版本首次启动时如数据库结构发生变化，会先在本地备份数据库，再在事务中执行迁移。
+                </span>
+              </div>
+            </>
+          )}
+
           {tab === "about" && (
             <div className="about-panel">
               <div className="about-brand">
                 <img src="/maque.svg" alt="" />
                 <div>
                   <h3>麻雀文档</h3>
-                  <span>版本 0.1.0 · 本地离线优先</span>
+                  <span>
+                    版本 {appVersion || "读取中"} · 本地离线优先
+                  </span>
                 </div>
               </div>
               <p>

@@ -2,7 +2,7 @@
 
 麻雀（Maque）自身的界面设计、图标、文案与源代码为项目原创内容，不在此清单范围内。本项目不包含任何第三方产品的品牌素材、私有资源、截图或缓存提取文件。
 
-以下清单记录随应用分发或参与构建的第三方软件组件、字体与开发工具。各组件版权归其各自作者所有，并按其各自许可证使用。版本以 `bun.lock`、`package.json`、`src-tauri/Cargo.lock` 与 `src-tauri/Cargo.toml` 为准，核对日期为 2026-12-30。
+以下清单记录随应用分发或参与构建的第三方软件组件、字体与开发工具。各组件版权归其各自作者所有，并按其各自许可证使用。版本以 `bun.lock`、`package.json`、`src-tauri/Cargo.lock` 与 `src-tauri/Cargo.toml` 为准，核对日期为 2026-12-31。
 
 ## 素材审计结果
 
@@ -74,6 +74,11 @@
 | `libsqlite3-sys` | 0.41.0 | MIT | https://github.com/rusqlite/rusqlite |
 | `chrono` | 0.4.46 | MIT OR Apache-2.0 | https://github.com/chronotope/chrono |
 | `uuid` | 1.30.0 | Apache-2.0 OR MIT | https://github.com/uuid-rs/uuid |
+| `reqwest` | 0.12.28 | MIT OR Apache-2.0 | https://github.com/seanmonstar/reqwest |
+| `futures-util` | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs |
+| `sha2` | 0.10.9 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
+| `semver` | 1.0.28 | MIT OR Apache-2.0 | https://github.com/dtolnay/semver |
+| `tokio` | 1.55.1 | MIT | https://github.com/tokio-rs/tokio |
 
 说明：`rusqlite` 的 `bundled` 特性会编译并静态链接 SQLite 3；SQLite 本身为公共领域软件（Public Domain）。
 
@@ -84,10 +89,14 @@
 | `tao` | 0.38.0 | Apache-2.0 | https://github.com/tauri-apps/tao |
 | `wry` | 0.58.2 | Apache-2.0 OR MIT | https://github.com/tauri-apps/wry |
 | `webview2-com` | 0.39.1 | MIT | https://github.com/wravery/webview2-rs |
+| `hyper` | 1.13.1 | MIT | https://github.com/hyperium/hyper |
+| `native-tls` | 0.2.18 | MIT OR Apache-2.0 | https://github.com/sfackler/rust-native-tls |
+| `h2` | 0.4.21 | MIT | https://github.com/hyperium/h2 |
+| `rustls` | 0.23.49 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls |
 
 说明：
 
-- 当前 Windows 构建依赖树锁定 242 个第三方 crate（含本项目自身共 243 个包），以 MIT、Apache-2.0、MIT OR Apache-2.0 为主，并包含 Unicode-3.0、BSD-3-Clause、Zlib、Unlicense、0BSD、CC0-1.0 等宽松许可证。完整版本与依赖关系见 `src-tauri/Cargo.lock`，各 crate 的 `LICENSE` / `COPYRIGHT` 文件保留在 Cargo registry 中。
+- 当前 Windows 构建依赖树解析出 302 个第三方 crate（含本项目自身共 303 个包），以 MIT、Apache-2.0、MIT OR Apache-2.0 为主，并包含 Unicode-3.0、BSD-3-Clause、Zlib、Unlicense、0BSD、CC0-1.0、ISC 等宽松许可证。完整版本与依赖关系见 `src-tauri/Cargo.lock`，各 crate 的 `LICENSE` / `COPYRIGHT` 文件保留在 Cargo registry 中。
 - 下列 Rust crate 采用 MPL-2.0：`cssparser` 0.38.0、`cssparser-macros` 0.7.1、`dtoa-short` 0.3.5、`option-ext` 0.2.0、`selectors` 0.41.0。其 Source Code Form 受 MPL-2.0 约束，对应源码可通过 `https://crates.io/crates/<crate>/<version>` 获取，许可证全文见 https://www.mozilla.org/media/MPL/2.0/index.txt 。
 - WebView2 Runtime 是 Microsoft Edge WebView2 提供的系统级运行环境，受 Microsoft 软件许可条款约束，不属于本项目分发的第三方代码。
 

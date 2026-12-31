@@ -521,3 +521,18 @@
   - 纠偏：移除文档编辑器顶部工具栏的整组行内格式、文字颜色、高亮与清除样式按钮，并移除与插入菜单重复的链接按钮；顶部仅保留撤销/重做、段落样式、对齐、列表/引用/代码块、插入、功能面板与 AI。抽取 `src/components/editor/ColorControl.tsx`，把文字颜色、完整高亮色板与清除文字样式迁入 `SelectionBubbleMenu`，同时保留链接入口。
   - 验证：`bun run build` 通过；浏览器回归确认顶部工具栏无重复行内按钮、文本选区气泡含加粗/斜体/下划线/删除线/行内代码/文字颜色/文字高亮/清除文字样式/链接，打开色板与点击色块后选区保持、颜色与高亮正确写入，清除样式可移除全部行内标记，控制台无错误。
   - 防复发规则：顶部工具栏不得重复承载已有选区浮层或插入菜单中的操作；行内格式能力只能保留一处主入口，迁移时不得丢失原有颜色、高亮色板与清除样式能力。
+
+- 2026-12-31：用户询问远程 GitHub Release 为什么没有最新版本安装包。排查确认 `.github/workflows/release.yml` 的 `release` job 只在 `refs/tags/v*` 时运行；`main` 上后续提交未升级版本号也未打标签，`workflow_dispatch` 仅构建并上传 Artifacts，因此 Releases 停留在 `v0.1.0`。
+  - 纠偏：将 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 同步升级到 `0.2.0`，完成本轮功能后提交并推送 `v0.2.0` 标签触发正式 Release；在 `README.md` 明确写出“只推 `main` 或只运行 `workflow_dispatch` 不会更新 Release”。
+  - 防复发规则：正式发布必须同步三处版本号、提交并推送 `v*` 标签；推送后检查 Actions 的 `Publish GitHub Release` 任务与 Releases 资产，不能把工作流 Artifacts 当成正式 Release。
+
+- 2026-12-31：用户要求增加软件内更新功能：设置中默认自动检查 GitHub Release、发现新版本后提示并在应用内下载安装、数据库结构变化时具备迁移能力、下载默认选择可用 GitHub 镜像以照顾无法直连 GitHub 的用户。
+  - 落地：新增 `src-tauri/src/updater.rs`，提供 `get_app_version`、`check_update`、`download_update`、`install_update` 命令；自动探测内置 GitHub 镜像并回退 GitHub 官方直连，支持自定义镜像与 `{url}` 模板，下载时流式上报进度并用 `SHA256SUMS.txt` / GitHub Release digest 校验 SHA-256；Windows 优先使用 NSIS 静默安装并自动重启，macOS 支持 DMG 替换，Linux 支持 AppImage 自替换与 deb/rpm 系统安装器回退。
+  - 数据库：`db.rs` 增加 `user_version`、`schema_migrations` 与 `CURRENT_SCHEMA_VERSION`；应用启动时检查数据库版本并拒绝高于当前应用支持版本的数据库，旧数据库迁移前在同一数据目录的 `backups/` 使用 `VACUUM INTO` 备份，迁移在事务中执行，失败回滚。
+  - 前端：`EditorSettings` 增加默认开启的 `autoCheckUpdates`、`updateDownloadSource: "auto"` 与 `updateCustomMirror`；设置页新增「更新」标签，启动后延迟自动检查并在空闲时弹出更新弹窗；关于页版本号改为动态读取。浏览器预览通过 `?mockUpdate=1` 模拟检查、下载进度与安装流程。
+  - 验证：`bun run build` 通过；`cargo test --manifest-path src-tauri/Cargo.toml` 的 21 项测试全部通过（含旧库迁移备份、高版本数据库拒绝、平台安装包选择、校验文件解析、镜像 URL 拼接）；浏览器回归确认更新设置、自定义镜像持久化、检查更新、更新弹窗、下载进度与安装模拟均正常且无控制台错误。
+  - 防复发规则：自动更新必须验证安装包完整性，不能直接信任 Release 页面或镜像返回的任意文件名与路径；更新下载目录与资源名必须做路径穿越校验；数据库迁移必须先备份再在事务中执行，不能覆盖或忽略未知的高版本数据库。
+
+- 2026-12-31：实现内置镜像 URL 拼接时，`DownloadCandidate::mirror` 裁剪了前缀末尾斜杠，而 `apply_mirror_prefix` 直接拼接，生成了 `https://gh-proxy.comhttps://github.com/...`，被新增单元测试捕获并修复。
+  - 纠偏：非 `{url}` 模板分支统一在镜像前缀与原始 GitHub 地址之间补一个 `/`，同时保留 `{url}` 占位符替换语义，并为两种形式补充测试。
+  - 防复发规则：代理前缀拼接必须规范化尾部斜杠；测试至少覆盖“真实镜像前缀 + 绝对 URL”和“自定义 `{url}` 模板”两条路径，不能只测其中一种。

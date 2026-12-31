@@ -77,6 +77,13 @@
 - 续写、润色、精简、扩写、大纲、总结、提取待办与语气改写。
 - 本地离线降级开箱即用，也可配置任意 OpenAI 兼容接口；结果可插入光标、替换选区或追加到文末。
 
+### 应用内更新与数据安全
+
+- **自动检查更新**：默认在启动后检查 GitHub Release，发现新版本时弹出更新提示；也可以在「设置 → 更新」中手动检查或关闭自动检查。
+- **应用内下载安装**：更新包下载完成后自动校验 SHA-256，随后退出并静默安装，完成后自动重启应用。
+- **GitHub 镜像与自定义线路**：默认自动探测可用的 GitHub 镜像，全部不可用时回退 GitHub 官方直连；支持填写自定义镜像前缀与 `{url}` 模板。
+- **数据库迁移能力**：数据库通过版本号与迁移记录管理；结构变化时先自动备份到应用数据目录下的 `backups/`，再在事务中执行迁移，并拒绝打开高于当前应用支持版本的数据库。
+
 > 云端同步、多人协作等依赖云服务的功能暂缓，本地数据模型与界面入口已预留扩展位置。
 
 ## 下载与安装
@@ -109,6 +116,8 @@
 | macOS | `~/Library/Application Support/maque/maque.db` |
 | Linux | `~/.local/share/maque/maque.db` |
 
+数据库结构升级前会自动生成 `maque-pre-migration-*.db` 备份，位于应用数据目录下的 `backups/` 目录。
+
 ## 自动构建与发布
 
 仓库内置 GitHub Actions 工作流 [`.github/workflows/release.yml`](.github/workflows/release.yml)。每次推送 `v*` 标签，都会自动构建并发布多平台安装包：
@@ -125,16 +134,16 @@
 # 1. 同步三个文件的版本号：package.json、src-tauri/tauri.conf.json、src-tauri/Cargo.toml
 # 2. 提交版本
 git add -A
-git commit -m "release: v0.1.0"
+git commit -m "release: v0.2.0"
 git push
 # 3. 打标签并推送，触发自动构建与发布
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 正式版本发布必须以版本标签为准：每次发布都必须打标签并推送，未打标签不会创建 GitHub Release。
 
-也可以在 GitHub Actions 页面手动运行 `workflow_dispatch`：只构建并上传工作流产物（Artifacts），不会创建 Release。
+也可以在 GitHub Actions 页面手动运行 `workflow_dispatch`，但它只构建并上传工作流产物（Artifacts），不会更新 Releases 页面。如果最新提交只在 `main` 分支上、没有推送新的 `v*` 标签，远程 Release 就不会出现对应版本的安装包。
 
 > Linux 下为满足 Debian / RPM 包名规范，`src-tauri/tauri.linux.conf.json` 会把包名覆盖为 `maque`，并通过 `src-tauri/linux/maque.desktop` 保留中文桌面显示名。
 

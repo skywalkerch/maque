@@ -23,8 +23,10 @@ import { MemoView } from "./components/MemoView";
 import { DatabaseView } from "./components/DatabaseView";
 import { GraphView } from "./components/GraphView";
 import { OverlayHost } from "./components/Overlays";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { getAntdTheme } from "./theme/antdTheme";
 import { ViewReadyContext } from "./lib/viewTransition";
+import type { UpdateDownloadProgress } from "./types";
 
 function ToastViewport() {
   const toast = useAppStore((state) => state.toast);
@@ -131,6 +133,7 @@ function InitializedApp() {
         </AnimatePresence>
       </main>
       <OverlayHost />
+      <UpdateDialog />
       <ToastViewport />
     </div>
   );
@@ -151,6 +154,51 @@ function App() {
   useEffect(() => {
     void useAppStore.getState().initialize();
   }, []);
+
+  useEffect(() => {
+    const handlePreviewProgress = (event: Event) => {
+      const detail = (event as CustomEvent<UpdateDownloadProgress>).detail;
+      if (detail) useAppStore.getState().setUpdateProgress(detail);
+    };
+    window.addEventListener("maque-update-progress", handlePreviewProgress);
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    if (isTauri) {
+      void import("@tauri-apps/api/event")
+        .then(({ listen }) =>
+          listen<UpdateDownloadProgress>(
+            "update-download-progress",
+            (event) => {
+              useAppStore.getState().setUpdateProgress(event.payload);
+            },
+          ),
+        )
+        .then((stopListening) => {
+          if (disposed) {
+            stopListening();
+          } else {
+            unlisten = stopListening;
+          }
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      disposed = true;
+      window.removeEventListener("maque-update-progress", handlePreviewProgress);
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!initialized || initializationError || !isTauri) return;
+    const timer = window.setTimeout(() => {
+      const state = useAppStore.getState();
+      if (state.settings.autoCheckUpdates) {
+        void state.checkForUpdates();
+      }
+    }, 2800);
+    return () => window.clearTimeout(timer);
+  }, [initialized, initializationError]);
 
   useEffect(() => {
     const applyTheme = () => {

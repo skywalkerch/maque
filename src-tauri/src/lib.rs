@@ -1,5 +1,6 @@
 mod db;
 mod models;
+mod updater;
 
 use models::{
     Book, BootstrapPayload, CreateDataTableInput, CreateDocumentInput, CreateMemoInput, DataTable,
@@ -222,12 +223,14 @@ pub fn run() {
                 .map_err(|err| std::io::Error::other(err.to_string()))?;
             std::fs::create_dir_all(&data_dir)?;
             let database_path = data_dir.join("maque.db");
+            let backup_dir = data_dir.join("backups");
             let mut connection = Connection::open(&database_path)?;
-            db::initialize_database(&mut connection)
+            db::initialize_database_with_backup(&mut connection, &backup_dir)
                 .map_err(|err| std::io::Error::other(format!("初始化数据库失败：{err}")))?;
             app.manage(AppState {
                 db: Mutex::new(connection),
             });
+            app.manage(updater::UpdaterState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -258,7 +261,11 @@ pub fn run() {
             restore_version,
             set_setting,
             read_text_file,
-            write_text_file
+            write_text_file,
+            updater::get_app_version,
+            updater::check_update,
+            updater::download_update,
+            updater::install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running maque application");

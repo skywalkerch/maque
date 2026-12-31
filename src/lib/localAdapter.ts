@@ -22,6 +22,8 @@ import type {
   SnapshotInput,
   UpdateBookInput,
   UpdateDataTableInput,
+  UpdateInfo,
+  UpdateInstallResult,
   UpdateMemoInput,
 } from "../types";
 import { estimateWordCount, makeExcerpt, uid } from "./utils";
@@ -30,6 +32,11 @@ import {
   reconcileDocumentLinks,
 } from "./links";
 import { htmlToPlainText } from "./markdown";
+import {
+  isMockUpdatePreview,
+  previewNextVersion,
+  previewUpdateAsset,
+} from "./updatePreview";
 
 const STORAGE_KEY = "maque-local-db";
 
@@ -637,6 +644,46 @@ export async function localInvoke<T>(
     case "read_text_file":
     case "write_text_file": {
       throw new Error("浏览器预览不支持直接访问本地文件");
+    }
+    case "get_app_version": {
+      result = __MAQUE_VERSION__;
+      break;
+    }
+    case "check_update": {
+      if (!isMockUpdatePreview()) {
+        throw new Error("浏览器预览无法连接 GitHub Release，请在桌面应用中使用自动更新");
+      }
+      const latestVersion = previewNextVersion();
+      const previewAsset = previewUpdateAsset(latestVersion);
+      result = {
+        currentVersion: __MAQUE_VERSION__,
+        latestVersion,
+        tagName: `v${latestVersion}`,
+        releaseName: `麻雀文档 v${latestVersion}`,
+        publishedAt: new Date().toISOString(),
+        notes:
+          "## 本次更新\n- 新增应用内更新，自动检查 GitHub Release 并提示下载安装\n- 默认探测可用 GitHub 镜像，照顾无法直连 GitHub 的网络环境\n- 更新后自动校验数据库版本，结构变化前会先备份数据库再执行迁移\n- 优化更新流程与桌面端设置体验",
+        releaseUrl: "https://github.com/skywalkerch/maque/releases",
+        asset: {
+          name: previewAsset.name,
+          size: 24_800_000,
+          sha256: null,
+          installKind: previewAsset.installKind,
+        },
+        hasUpdate: true,
+        checkedAt: Date.now(),
+      } satisfies UpdateInfo;
+      break;
+    }
+    case "install_update": {
+      if (!isMockUpdatePreview()) {
+        throw new Error("浏览器预览不支持自动安装更新");
+      }
+      result = {
+        message: "浏览器预览已完成更新流程模拟",
+        autoRestart: false,
+      } satisfies UpdateInstallResult;
+      break;
     }
     default:
       throw new Error(`未知的本地命令：${command}`);

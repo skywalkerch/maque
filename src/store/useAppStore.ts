@@ -21,7 +21,12 @@ import type {
   OutlineItem,
   SaveStatus,
   UpdateBookInput,
+  UpdateCheckStatus,
+  UpdateDownloadProgress,
+  UpdateDownloadResult,
+  UpdateDownloadSource,
   UpdateDataTableInput,
+  UpdateInfo,
   UpdateMemoInput,
   Workspace,
 } from "../types";
@@ -52,6 +57,9 @@ const DEFAULT_SETTINGS: EditorSettings = {
   aiBaseUrl: "https://api.openai.com/v1",
   aiModel: "gpt-4o-mini",
   aiApiKey: "",
+  autoCheckUpdates: true,
+  updateDownloadSource: "auto",
+  updateCustomMirror: "",
 };
 
 function parseSettings(raw: Record<string, string>): EditorSettings {
@@ -65,6 +73,12 @@ function parseSettings(raw: Record<string, string>): EditorSettings {
     raw.fontFamily === "rounded"
       ? raw.fontFamily
       : DEFAULT_SETTINGS.fontFamily;
+  const updateDownloadSource: UpdateDownloadSource =
+    raw.updateDownloadSource === "github" ||
+    raw.updateDownloadSource === "custom" ||
+    raw.updateDownloadSource === "auto"
+      ? raw.updateDownloadSource
+      : DEFAULT_SETTINGS.updateDownloadSource;
   return {
     theme,
     fontFamily,
@@ -83,6 +97,13 @@ function parseSettings(raw: Record<string, string>): EditorSettings {
     aiBaseUrl: raw.aiBaseUrl?.trim() || DEFAULT_SETTINGS.aiBaseUrl,
     aiModel: raw.aiModel?.trim() || DEFAULT_SETTINGS.aiModel,
     aiApiKey: raw.aiApiKey ?? DEFAULT_SETTINGS.aiApiKey,
+    autoCheckUpdates:
+      raw.autoCheckUpdates === undefined
+        ? DEFAULT_SETTINGS.autoCheckUpdates
+        : raw.autoCheckUpdates === "true",
+    updateDownloadSource,
+    updateCustomMirror:
+      raw.updateCustomMirror?.trim() ?? DEFAULT_SETTINGS.updateCustomMirror,
   };
 }
 
@@ -190,6 +211,14 @@ interface AppState {
   sidebarCollapsed: boolean;
   overlay: OverlayName;
   toast: ToastMessage | null;
+  appVersion: string;
+  updateInfo: UpdateInfo | null;
+  updateStatus: UpdateCheckStatus;
+  updateError: string | null;
+  updateProgress: UpdateDownloadProgress | null;
+  updateDownloaded: UpdateDownloadResult | null;
+  updateDialogOpen: boolean;
+  lastUpdateCheckAt: number | null;
 
   initialize: () => Promise<void>;
   refreshBootstrap: () => Promise<void>;
@@ -250,6 +279,14 @@ interface AppState {
     key: K,
     value: EditorSettings[K],
   ) => Promise<void>;
+  checkForUpdates: (options?: {
+    manual?: boolean;
+  }) => Promise<UpdateInfo | null>;
+  openUpdateDialog: () => void;
+  closeUpdateDialog: () => void;
+  startUpdateDownload: () => Promise<void>;
+  retryUpdateInstall: () => Promise<void>;
+  setUpdateProgress: (progress: UpdateDownloadProgress | null) => void;
   showToast: (message: string, tone?: ToastMessage["tone"]) => void;
   clearToast: () => void;
 }
@@ -329,6 +366,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   sidebarCollapsed: false,
   overlay: null,
   toast: null,
+  appVersion: "",
+  updateInfo: null,
+  updateStatus: "idle",
+  updateError: null,
+  updateProgress: null,
+  updateDownloaded: null,
+  updateDialogOpen: false,
+  lastUpdateCheckAt: null,
 
   initialize: async () => {
     if (get().initializing || (get().initialized && !get().initializationError)) {
@@ -336,7 +381,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     set({ initializing: true, initializationError: null });
     try {
-      const payload = await api.bootstrap();
+      const [payload, appVersion] = await Promise.all([
+        api.bootstrap(),
+        api.getAppVersion().catch(() => ""),
+      ]);
       const settings = parseSettings(payload.settings);
       const savedSession = readPersistedSession();
       const workspace = payload.workspaces[0] ?? null;
@@ -428,6 +476,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : settings.showOutline,
         rightPanelTab: savedSession?.rightPanelTab ?? "outline",
         sidebarCollapsed: savedSession?.sidebarCollapsed ?? false,
+        appVersion,
       });
       if (restoredNavigation.type === "doc") {
         await get().openDocument(restoredNavigation.docId);
@@ -1151,6 +1200,141 @@ export const useAppStore = create<AppState>((set, get) => ({
       );
     }
   },
+
+  checkForUpdates: async (options = {}) => {
+    const state = get();
+    if (
+      state.updateStatus === "checking" ||
+      state.updateStatus === "downloading" ||
+      state.updateStatus === "installing"
+    ) {
+      return state.updateInfo;
+    }
+    set({ updateStatus: "checking", updateError: null });
+    try {
+      const info = await api.checkUpdate({
+        source: state.settings.updateDownloadSource,
+        customMirror: state.settings.updateCustomMirror,
+      });
+      const overlay = get().overlay;
+      const shouldPrompt =
+        info.hasUpdate && !options.manual && overlay === null;
+      const keepDialogOpen =
+        Boolean(get().updateDialogOpen) && info.hasUpdate;
+      set({
+        updateInfo: info,
+        updateStatus: info.hasUpdate ? "available" : "up-to-date",
+        updateError: null,
+        updateProgress: null,
+        updateDownloaded: info.hasUpdate ? get().updateDownloaded : null,
+        updateDialogOpen: shouldPrompt || keepDialogOpen,
+        lastUpdateCheckAt: Date.now(),
+      });
+      if (options.manual) {
+        get().showToast(
+          info.hasUpdate
+            ? `发现新版本 v${info.latestVersion}`
+            : "当前已是最新版本",
+          info.hasUpdate ? "default" : "success",
+        );
+      } else if (info.hasUpdate && overlay !== null) {
+        get().showToast(
+          `发现新版本 v${info.latestVersion}，可在设置 > 更新中查看`,
+        );
+      }
+      return info;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ updateStatus: "error", updateError: message });
+      if (options.manual) get().showToast(message, "error");
+      return null;
+    }
+  },
+
+  openUpdateDialog: () => {
+    if (get().updateInfo?.hasUpdate) {
+      set({ updateDialogOpen: true });
+    }
+  },
+
+  closeUpdateDialog: () => {
+    const status = get().updateStatus;
+    if (status === "downloading" || status === "installing") return;
+    set({ updateDialogOpen: false });
+  },
+
+  startUpdateDownload: async () => {
+    const state = get();
+    if (
+      state.updateStatus === "downloading" ||
+      state.updateStatus === "installing"
+    ) {
+      return;
+    }
+    if (!state.updateInfo?.hasUpdate) return;
+    const asset = state.updateInfo.asset;
+    set({
+      updateStatus: "downloading",
+      updateError: null,
+      updateDownloaded: null,
+      updateProgress: {
+        assetName: asset?.name ?? "",
+        downloaded: 0,
+        total: asset?.size ?? 0,
+        percent: 0,
+        phase: "probing",
+        source: "正在准备下载",
+        mirror: null,
+      },
+    });
+    try {
+      const result = await api.downloadUpdate({
+        source: state.settings.updateDownloadSource,
+        customMirror: state.settings.updateCustomMirror,
+      });
+      set({
+        updateDownloaded: result,
+        updateStatus: "downloaded",
+        updateError: null,
+      });
+      await get().retryUpdateInstall();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ updateStatus: "error", updateError: message });
+      get().showToast(message, "error");
+    }
+  },
+
+  retryUpdateInstall: async () => {
+    const state = get();
+    if (!state.updateDownloaded) {
+      await get().startUpdateDownload();
+      return;
+    }
+    set({ updateStatus: "installing", updateError: null });
+    try {
+      await flushPendingEditors();
+      const result = await api.installUpdate();
+      if (!result.autoRestart) {
+        set({
+          updateStatus: "available",
+          updateError: null,
+          updateDownloaded: null,
+          updateProgress: null,
+        });
+        if (get().updateDialogOpen) {
+          set({ updateDialogOpen: false });
+        }
+        get().showToast(result.message, "success");
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      set({ updateStatus: "error", updateError: message });
+      get().showToast(message, "error");
+    }
+  },
+
+  setUpdateProgress: (progress) => set({ updateProgress: progress }),
 
   showToast: (message, tone = "default") => {
     const id = Date.now();

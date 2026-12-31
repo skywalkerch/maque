@@ -8,9 +8,12 @@ use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 type DbResult<T> = Result<T, String>;
+
+pub const CURRENT_SCHEMA_VERSION: i64 = 1;
 
 const SCHEMA_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
@@ -109,6 +112,14 @@ CREATE TABLE IF NOT EXISTS data_tables (
 CREATE INDEX IF NOT EXISTS idx_data_tables_updated ON data_tables(updated_at DESC);
 "#;
 
+const SCHEMA_MIGRATIONS_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at INTEGER NOT NULL
+);
+"#;
+
 const WELCOME_JSON: &str = r##"{"type":"doc","content":[{"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"欢迎使用麻雀文档"}]},{"type":"paragraph","content":[{"type":"text","text":"麻雀","marks":[{"type":"bold"}]},{"type":"text","text":"是一款本地优先、完全离线可用的知识库应用。内容默认保存在本机 SQLite 数据库中，不依赖云端服务。"}]},{"type":"callout","attrs":{"type":"info","emoji":"💡"},"content":[{"type":"paragraph","content":[{"type":"text","text":"所有编辑都会防抖自动保存，并保留本地版本历史。中文输入法组合期间不会触发额外渲染或快捷键。"}]}]},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"你可以在这里做什么"}]},{"type":"taskList","content":[{"type":"taskItem","attrs":{"checked":true},"content":[{"type":"paragraph","content":[{"type":"text","text":"创建知识库并整理多层级文档"}]}]},{"type":"taskItem","attrs":{"checked":true},"content":[{"type":"paragraph","content":[{"type":"text","text":"使用富文本、表格、代码块和 Markdown 快捷输入"}]}]},{"type":"taskItem","attrs":{"checked":true},"content":[{"type":"paragraph","content":[{"type":"text","text":"插入画板、脑图、Mermaid 图表与网页嵌入"}]}]},{"type":"taskItem","attrs":{"checked":false},"content":[{"type":"paragraph","content":[{"type":"text","text":"后续接入云端同步与多人协作"}]}]}]},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Markdown 与快捷键"}]},{"type":"paragraph","content":[{"type":"text","text":"输入 "},{"type":"text","text":"#","marks":[{"type":"code"}]},{"type":"text","text":"、 "},{"type":"text","text":"-","marks":[{"type":"code"}]},{"type":"text","text":"、 "},{"type":"text","text":">","marks":[{"type":"code"}]},{"type":"text","text":" 和 "},{"type":"text","text":"```","marks":[{"type":"code"}]},{"type":"text","text":" 即可使用 Markdown 输入规则。按 Ctrl + K 搜索，按 Ctrl + / 打开光标处功能面板，按 Ctrl + S 保存。"}]},{"type":"blockquote","content":[{"type":"paragraph","content":[{"type":"text","text":"好的工具应该让内容本身成为主角。"}]}]}]}"##;
 const WELCOME_HTML: &str = r#"<h1>欢迎使用麻雀文档</h1><p><strong>麻雀</strong>是一款本地优先、完全离线可用的知识库应用。内容默认保存在本机 SQLite 数据库中，不依赖云端服务。</p><div data-type="callout" data-callout-type="info" data-emoji="💡"><p>所有编辑都会防抖自动保存，并保留本地版本历史。中文输入法组合期间不会触发额外渲染或快捷键。</p></div><h2>你可以在这里做什么</h2><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><label><input type="checkbox" checked><span></span></label><div><p>创建知识库并整理多层级文档</p></div></li><li data-type="taskItem" data-checked="true"><label><input type="checkbox" checked><span></span></label><div><p>使用富文本、表格、代码块和 Markdown 快捷输入</p></div></li><li data-type="taskItem" data-checked="true"><label><input type="checkbox" checked><span></span></label><div><p>插入画板、脑图、Mermaid 图表与网页嵌入</p></div></li><li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>后续接入云端同步与多人协作</p></div></li></ul><h2>Markdown 与快捷键</h2><p>输入 <code>#</code>、<code>-</code>、<code>&gt;</code> 和 <code>```</code> 即可使用 Markdown 输入规则。按 Ctrl + K 搜索，按 Ctrl + / 打开光标处功能面板，按 Ctrl + S 保存。</p><blockquote><p>好的工具应该让内容本身成为主角。</p></blockquote>"#;
 const WELCOME_TEXT: &str = "欢迎使用麻雀文档 麻雀是一款本地优先、完全离线可用的知识库应用。内容默认保存在本机 SQLite 数据库中，不依赖云端服务。 所有编辑都会防抖自动保存，并保留本地版本历史。中文输入法组合期间不会触发额外渲染或快捷键。 你可以在这里做什么 创建知识库并整理多层级文档 使用富文本、表格、代码块和 Markdown 快捷输入 插入画板、脑图、Mermaid 图表与网页嵌入 后续接入云端同步与多人协作 Markdown 与快捷键 输入 #、-、> 和 ``` 即可使用 Markdown 输入规则。按 Ctrl + K 搜索，按 Ctrl + / 打开光标处功能面板，按 Ctrl + S 保存。 好的工具应该让内容本身成为主角。";
@@ -147,10 +158,49 @@ pub fn configure_database(conn: &Connection) -> DbResult<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub fn initialize_database(conn: &mut Connection) -> DbResult<()> {
-    configure_database(conn)?;
+    initialize_database_inner(conn, None)
+}
+
+pub fn initialize_database_with_backup(
+    conn: &mut Connection,
+    backup_dir: &Path,
+) -> DbResult<()> {
+    initialize_database_inner(conn, Some(backup_dir))
+}
+
+type MigrationFn = fn(&Connection) -> DbResult<()>;
+
+const MIGRATIONS: &[(i64, &str, MigrationFn)] = &[(1, "initial_schema", migrate_initial_schema)];
+
+fn migrate_initial_schema(conn: &Connection) -> DbResult<()> {
     conn.execute_batch(SCHEMA_SQL)
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| format!("执行初始数据库结构迁移失败：{err}"))
+}
+
+fn initialize_database_inner(
+    conn: &mut Connection,
+    backup_dir: Option<&Path>,
+) -> DbResult<()> {
+    configure_database(conn)?;
+    let current_version: i64 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|err| format!("读取数据库版本失败：{err}"))?;
+    if current_version > CURRENT_SCHEMA_VERSION {
+        return Err(format!(
+            "数据库版本为 v{current_version}，高于当前应用支持的 v{CURRENT_SCHEMA_VERSION}。请升级麻雀文档后再打开。"
+        ));
+    }
+
+    if current_version < CURRENT_SCHEMA_VERSION {
+        if let Some(directory) = backup_dir {
+            if database_has_user_tables(conn)? {
+                backup_before_migration(conn, directory, current_version, CURRENT_SCHEMA_VERSION)?;
+            }
+        }
+        apply_migrations(conn, current_version)?;
+    }
 
     let count: i64 = conn
         .query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))
@@ -160,6 +210,73 @@ pub fn initialize_database(conn: &mut Connection) -> DbResult<()> {
     }
     seed_default_memos(conn)?;
     seed_default_data_tables(conn)?;
+    Ok(())
+}
+
+fn database_has_user_tables(conn: &Connection) -> DbResult<bool> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|err| format!("检查数据库结构失败：{err}"))?;
+    Ok(count > 0)
+}
+
+fn backup_before_migration(
+    conn: &Connection,
+    backup_dir: &Path,
+    from_version: i64,
+    to_version: i64,
+) -> DbResult<PathBuf> {
+    std::fs::create_dir_all(backup_dir)
+        .map_err(|err| format!("创建数据库备份目录失败：{err}"))?;
+    let stamp = Utc::now().format("%Y%m%d-%H%M%S-%3f");
+    let token = Uuid::new_v4().simple().to_string();
+    let file_name = format!(
+        "maque-pre-migration-v{from_version}-to-v{to_version}-{stamp}-{}.db",
+        &token[..8]
+    );
+    let backup_path = backup_dir.join(file_name);
+    conn.execute(
+        "VACUUM INTO ?1",
+        params![backup_path.to_string_lossy().to_string()],
+    )
+    .map_err(|err| format!("迁移前备份数据库失败：{err}"))?;
+    Ok(backup_path)
+}
+
+fn apply_migrations(conn: &mut Connection, current_version: i64) -> DbResult<()> {
+    conn.execute_batch(SCHEMA_MIGRATIONS_SQL)
+        .map_err(|err| format!("创建迁移记录表失败：{err}"))?;
+    let mut version = current_version;
+    for &(target_version, name, migrate) in MIGRATIONS {
+        if target_version <= version {
+            continue;
+        }
+        let tx = conn
+            .transaction()
+            .map_err(|err| format!("启动数据库迁移事务失败：{err}"))?;
+        migrate(&tx)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at)
+             VALUES (?1, ?2, ?3)",
+            params![target_version, name, now_ms()],
+        )
+        .map_err(|err| format!("记录数据库迁移版本失败：{err}"))?;
+        tx.pragma_update(None, "user_version", target_version)
+            .map_err(|err| format!("更新数据库版本号失败：{err}"))?;
+        tx.commit()
+            .map_err(|err| format!("提交数据库迁移失败：{err}"))?;
+        version = target_version;
+    }
+    if version != CURRENT_SCHEMA_VERSION {
+        return Err(format!(
+            "数据库迁移未完成：当前 v{version}，目标 v{CURRENT_SCHEMA_VERSION}"
+        ));
+    }
     Ok(())
 }
 
@@ -2362,5 +2479,85 @@ mod tests {
         assert!(missing
             .iter()
             .any(|link| link.target_type == "database" && link.target_title == "快照数据表"));
+    }
+
+    #[test]
+    fn migration_backs_up_legacy_database_and_preserves_data() {
+        let root = std::env::temp_dir().join(format!(
+            "maque-migration-test-{}",
+            Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).expect("create temp directory");
+        let db_path = root.join("maque.db");
+        let backup_dir = root.join("backups");
+        let mut conn = Connection::open(&db_path).expect("open file database");
+        initialize_database(&mut conn).expect("initialize database");
+        set_setting(&conn, "theme", "dark").expect("save custom setting");
+        conn.execute(
+            "UPDATE workspaces SET name = '我的知识库' WHERE id = 'workspace-default'",
+            [],
+        )
+        .expect("customize workspace");
+        conn.pragma_update(None, "user_version", 0)
+            .expect("simulate legacy database");
+        conn.execute("DELETE FROM schema_migrations", [])
+            .expect("clear migration metadata");
+
+        initialize_database_with_backup(&mut conn, &backup_dir)
+            .expect("migrate legacy database with backup");
+
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("read schema version");
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
+        let payload = bootstrap(&conn).expect("bootstrap migrated data");
+        assert_eq!(payload.workspaces[0].name, "我的知识库");
+        assert_eq!(payload.settings.get("theme").map(String::as_str), Some("dark"));
+
+        let backups = std::fs::read_dir(&backup_dir)
+            .expect("read backup directory")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("collect backup files");
+        assert_eq!(backups.len(), 1);
+        let backup = Connection::open(backups[0].path()).expect("open backup database");
+        let backup_name: String = backup
+            .query_row(
+                "SELECT name FROM workspaces WHERE id = 'workspace-default'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read backup workspace");
+        assert_eq!(backup_name, "我的知识库");
+
+        drop(backup);
+        drop(conn);
+        std::fs::remove_dir_all(&root).expect("clean temp directory");
+    }
+
+    #[test]
+    fn migration_refuses_database_from_newer_app_version() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory database");
+        configure_database(&conn).expect("configure database");
+        conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 10)
+            .expect("set future version");
+        let error = initialize_database(&mut conn).expect_err("reject future database");
+        assert!(error.contains("高于当前应用支持"));
+    }
+
+    #[test]
+    fn migration_records_applied_schema_version() {
+        let conn = test_connection();
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("read schema version");
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
+        let recorded: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version = ?1",
+                params![CURRENT_SCHEMA_VERSION],
+                |row| row.get(0),
+            )
+            .expect("count migration records");
+        assert_eq!(recorded, 1);
     }
 }

@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 
+declare const __MAQUE_VERSION__: string;
+
 declare module "turndown-plugin-gfm" {
   import type TurndownService from "turndown";
   export function gfm(service: TurndownService): void;
