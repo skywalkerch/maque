@@ -140,11 +140,11 @@
 # 1. 同步三个文件的版本号：package.json、src-tauri/tauri.conf.json、src-tauri/Cargo.toml
 # 2. 提交版本
 git add -A
-git commit -m "release: v0.3.1"
+git commit -m "release: v0.3.2"
 git push
 # 3. 打标签并推送，触发自动构建与发布
-git tag v0.3.1
-git push origin v0.3.1
+git tag v0.3.2
+git push origin v0.3.2
 ```
 
 正式版本发布必须以版本标签为准：每次发布都必须打标签并推送，未打标签不会创建 GitHub Release。

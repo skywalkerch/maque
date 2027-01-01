@@ -6854,6 +6854,58 @@ html[data-theme="dark"] .command-palette {
   background: var(--brand-soft);
 }
 
+.drawing-arrow-options {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+}
+
+.drawing-arrow-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  transition:
+    color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.drawing-arrow-option.is-wide {
+  width: 50px;
+}
+
+.drawing-arrow-option svg {
+  display: block;
+  width: 26px;
+  height: 16px;
+  overflow: visible;
+}
+
+.drawing-arrow-option.is-wide svg {
+  width: 32px;
+  height: 14px;
+}
+
+.drawing-arrow-option:hover {
+  color: var(--text-primary);
+  transform: translateY(-1px);
+}
+
+.drawing-arrow-option.active {
+  border-color: var(--brand-border);
+  color: var(--brand-hover);
+  background: var(--brand-soft);
+}
+
 .mindmap-style-panel {
   min-width: 238px;
   max-width: 286px;
@@ -14859,6 +14911,43 @@ html[data-theme="dark"] .emoji-picker .maque-emoji-picker {
 .board-resize-handle.handle-se {
   right: -5px;
   bottom: -5px;
+}
+
+.board-arrow-bend-handle {
+  position: absolute;
+  z-index: 16;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 2px solid #3975e8;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  box-shadow:
+    0 0 0 3px rgba(57, 117, 232, 0.14),
+    0 1px 4px rgba(20, 28, 24, 0.16);
+  transform: translate(-50%, -50%);
+  cursor: grab;
+  touch-action: none;
+  transition:
+    transform var(--dur-fast) var(--ease-spring),
+    box-shadow var(--dur-fast) ease;
+}
+
+.board-arrow-bend-handle:hover {
+  transform: translate(-50%, -50%) scale(1.14);
+  box-shadow:
+    0 0 0 4px rgba(57, 117, 232, 0.18),
+    0 2px 6px rgba(20, 28, 24, 0.18);
+}
+
+.board-arrow-bend-handle:active {
+  cursor: grabbing;
+  transform: translate(-50%, -50%) scale(1.05);
+}
+
+.board-arrow-bend-handle:focus-visible {
+  outline: 2px solid rgba(57, 117, 232, 0.45);
+  outline-offset: 2px;
 }
 
 .board-connection-port {

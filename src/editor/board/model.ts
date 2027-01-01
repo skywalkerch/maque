@@ -91,9 +91,29 @@ export interface ArrowElement extends BaseElement {
   width: number;
   text: string;
   labelT: number;
+  bend?: number;
+  startMarker?: ArrowMarker;
+  endMarker?: ArrowMarker;
+  lineStyle?: ArrowLineStyle;
   startBinding?: ArrowBinding;
   endBinding?: ArrowBinding;
 }
+
+export type ArrowMarker = "none" | "triangle" | "open" | "circle" | "diamond";
+export type ArrowLineStyle = "solid" | "dashed" | "dotted";
+
+export const ARROW_MARKERS: readonly ArrowMarker[] = [
+  "none",
+  "triangle",
+  "open",
+  "circle",
+  "diamond",
+];
+export const ARROW_LINE_STYLES: readonly ArrowLineStyle[] = [
+  "solid",
+  "dashed",
+  "dotted",
+];
 
 export type BoardElement =
   | FreehandElement
@@ -303,6 +323,25 @@ function normalizeElement(value: unknown): BoardElement | null {
     const startBinding = normalizeBinding(value.startBinding);
     const endBinding = normalizeBinding(value.endBinding);
     const rawLabelT = Number(value.labelT);
+    const rawBend = Number(value.bend);
+    const bend = Number.isFinite(rawBend)
+      ? Math.max(-4000, Math.min(4000, rawBend))
+      : 0;
+    const startMarker: ArrowMarker =
+      typeof value.startMarker === "string" &&
+      (ARROW_MARKERS as readonly string[]).includes(value.startMarker)
+        ? (value.startMarker as ArrowMarker)
+        : "none";
+    const endMarker: ArrowMarker =
+      typeof value.endMarker === "string" &&
+      (ARROW_MARKERS as readonly string[]).includes(value.endMarker)
+        ? (value.endMarker as ArrowMarker)
+        : "triangle";
+    const lineStyle: ArrowLineStyle =
+      typeof value.lineStyle === "string" &&
+      (ARROW_LINE_STYLES as readonly string[]).includes(value.lineStyle)
+        ? (value.lineStyle as ArrowLineStyle)
+        : "solid";
     return {
       id: value.id,
       type: "arrow",
@@ -316,6 +355,10 @@ function normalizeElement(value: unknown): BoardElement | null {
       labelT: Number.isFinite(rawLabelT)
         ? Math.min(0.96, Math.max(0.04, rawLabelT))
         : 0.5,
+      ...(Math.abs(bend) > 0.001 ? { bend } : {}),
+      ...(startMarker !== "none" ? { startMarker } : {}),
+      ...(endMarker !== "triangle" ? { endMarker } : {}),
+      ...(lineStyle !== "solid" ? { lineStyle } : {}),
       ...(startBinding ? { startBinding } : {}),
       ...(endBinding ? { endBinding } : {}),
     };
@@ -524,14 +567,23 @@ export function getElementBounds(element: BoardElement): Bounds {
     };
   }
   if (element.type === "arrow") {
-    const minX = Math.min(element.startX, element.endX);
-    const minY = Math.min(element.startY, element.endY);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let index = 0; index <= 16; index += 1) {
+      const point = getArrowPointAt(element, index / 16);
+      minX = Math.min(minX, point.x);
+      minY = Math.min(minY, point.y);
+      maxX = Math.max(maxX, point.x);
+      maxY = Math.max(maxY, point.y);
+    }
     const pad = Math.max(10, element.width * 4);
     return {
       x: minX - pad,
       y: minY - pad,
-      width: Math.abs(element.endX - element.startX) + pad * 2,
-      height: Math.abs(element.endY - element.startY) + pad * 2,
+      width: Math.max(1, maxX - minX) + pad * 2,
+      height: Math.max(1, maxY - minY) + pad * 2,
     };
   }
   return {
@@ -659,17 +711,131 @@ export function translateElement(
       width: element.width,
       text: element.text,
       labelT: element.labelT,
+      ...(element.bend !== undefined ? { bend: element.bend } : {}),
+      ...(element.startMarker !== undefined
+        ? { startMarker: element.startMarker }
+        : {}),
+      ...(element.endMarker !== undefined
+        ? { endMarker: element.endMarker }
+        : {}),
+      ...(element.lineStyle !== undefined
+        ? { lineStyle: element.lineStyle }
+        : {}),
     };
   }
   return { ...element, x: element.x + dx, y: element.y + dy };
 }
 
+export interface ArrowCurve {
+  start: Point;
+  control: Point;
+  end: Point;
+  normal: Point;
+  bend: number;
+}
+
+export function getArrowCurve(element: ArrowElement): ArrowCurve {
+  const dx = element.endX - element.startX;
+  const dy = element.endY - element.startY;
+  const length = Math.hypot(dx, dy);
+  const midX = (element.startX + element.endX) / 2;
+  const midY = (element.startY + element.endY) / 2;
+  const bend = element.bend ?? 0;
+  const nx = length > 0.001 ? -dy / length : 0;
+  const ny = length > 0.001 ? dx / length : 0;
+  return {
+    start: { x: element.startX, y: element.startY },
+    control: {
+      x: midX + nx * bend * 2,
+      y: midY + ny * bend * 2,
+    },
+    end: { x: element.endX, y: element.endY },
+    normal: { x: nx, y: ny },
+    bend,
+  };
+}
+
+export function getArrowPointAt(element: ArrowElement, t: number): Point {
+  const curve = getArrowCurve(element);
+  const clamped = Math.min(1, Math.max(0, t));
+  const inverse = 1 - clamped;
+  return {
+    x:
+      inverse * inverse * curve.start.x +
+      2 * inverse * clamped * curve.control.x +
+      clamped * clamped * curve.end.x,
+    y:
+      inverse * inverse * curve.start.y +
+      2 * inverse * clamped * curve.control.y +
+      clamped * clamped * curve.end.y,
+  };
+}
+
+export function findNearestPointOnArrow(
+  element: ArrowElement,
+  point: Point,
+): { t: number; point: Point } {
+  const steps = 32;
+  let bestT = 0.5;
+  let bestDistance = Infinity;
+  for (let index = 0; index <= steps; index += 1) {
+    const t = index / steps;
+    const sample = getArrowPointAt(element, t);
+    const distance = Math.hypot(sample.x - point.x, sample.y - point.y);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestT = t;
+    }
+  }
+  const span = 1 / steps;
+  for (let round = 0; round < 2; round += 1) {
+    const step = span / (round === 0 ? 4 : 16);
+    for (let offset = -2; offset <= 2; offset += 1) {
+      const candidate = Math.min(1, Math.max(0, bestT + offset * step));
+      const sample = getArrowPointAt(element, candidate);
+      const distance = Math.hypot(sample.x - point.x, sample.y - point.y);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestT = candidate;
+      }
+    }
+  }
+  return { t: bestT, point: getArrowPointAt(element, bestT) };
+}
+
+export function getArrowBendHandleInfo(
+  element: ArrowElement,
+): { t: number; point: Point } {
+  const labelBounds = getArrowLabelBounds(element);
+  const candidates = [
+    0.5, 0.4, 0.6, 0.32, 0.68, 0.24, 0.76, 0.16, 0.84, 0.1, 0.9,
+  ];
+  let t = 0.5;
+  if (labelBounds) {
+    const padding = 8;
+    for (const candidate of candidates) {
+      const point = getArrowPointAt(element, candidate);
+      const insideLabel =
+        point.x >= labelBounds.x - padding &&
+        point.x <= labelBounds.x + labelBounds.width + padding &&
+        point.y >= labelBounds.y - padding &&
+        point.y <= labelBounds.y + labelBounds.height + padding;
+      if (!insideLabel) {
+        t = candidate;
+        break;
+      }
+    }
+  }
+  return { t, point: getArrowPointAt(element, t) };
+}
+
+export function getArrowBendHandlePoint(element: ArrowElement): Point {
+  return getArrowBendHandleInfo(element).point;
+}
+
 export function getArrowLabelPoint(element: ArrowElement): Point {
   const t = Math.min(0.96, Math.max(0.04, element.labelT ?? 0.5));
-  return {
-    x: element.startX + (element.endX - element.startX) * t,
-    y: element.startY + (element.endY - element.startY) * t,
-  };
+  return getArrowPointAt(element, t);
 }
 
 export function getArrowLabelBounds(
@@ -785,20 +951,10 @@ export function hitTestElement(
       ) {
         return element;
       }
-      const dx = element.endX - element.startX;
-      const dy = element.endY - element.startY;
-      const lengthSquared = dx * dx + dy * dy || 1;
-      const t = Math.max(
-        0,
-        Math.min(
-          1,
-          ((point.x - element.startX) * dx + (point.y - element.startY) * dy) /
-            lengthSquared,
-        ),
-      );
+      const nearest = findNearestPointOnArrow(element, point);
       const distance = Math.hypot(
-        element.startX + dx * t - point.x,
-        element.startY + dy * t - point.y,
+        nearest.point.x - point.x,
+        nearest.point.y - point.y,
       );
       if (distance <= Math.max(9, element.width * 3)) return element;
       continue;

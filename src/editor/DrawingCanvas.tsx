@@ -43,6 +43,8 @@ import {
   type SnapGuide,
 } from "./board/alignment";
 import {
+  ARROW_LINE_STYLES,
+  ARROW_MARKERS,
   BOARD_SHAPE_KINDS,
   BOARD_FILL_COLORS,
   BOARD_STROKE_COLORS,
@@ -51,8 +53,13 @@ import {
   cloneScene,
   exportSceneSvg,
   findArrowLabelAt,
+  findNearestPointOnArrow,
+  getArrowBendHandleInfo,
+  getArrowBendHandlePoint,
+  getArrowCurve,
   getArrowLabelBounds,
   getArrowLabelPoint,
+  getArrowPointAt,
   getConnectionPorts,
   getElementBounds,
   getSceneBounds,
@@ -66,6 +73,8 @@ import {
   translateElement,
   type ArrowBinding,
   type ArrowElement,
+  type ArrowLineStyle,
+  type ArrowMarker,
   type BoardElement,
   type BoardScene,
   type BoardShapeKind,
@@ -146,6 +155,16 @@ type Interaction =
       changed: boolean;
     }
   | {
+      kind: "bend-arrow";
+      pointerId: number;
+      id: string;
+      start: Point;
+      originalBend: number;
+      bendFactor: number;
+      snapshot: BoardScene;
+      changed: boolean;
+    }
+  | {
       kind: "resize";
       pointerId: number;
       id: string;
@@ -209,26 +228,349 @@ function getFreehandPath(points: Point[], width: number) {
   return segments.join(" ");
 }
 
-function getArrowHeadPath(
-  startX: number,
-  startY: number,
-  endX: number,
-  endY: number,
-  strokeWidth: number,
+const ARROW_MARKER_LABELS: Record<ArrowMarker, string> = {
+  none: "无箭头",
+  triangle: "实心箭头",
+  open: "开口箭头",
+  circle: "圆点",
+  diamond: "菱形",
+};
+
+const ARROW_LINE_STYLE_LABELS: Record<ArrowLineStyle, string> = {
+  solid: "实线",
+  dashed: "虚线",
+  dotted: "点线",
+};
+
+const ARROW_HEAD_SPREAD = Math.PI / 6.8;
+const ARROW_HEAD_COS = Math.cos(ARROW_HEAD_SPREAD);
+const ARROW_HEAD_SIN = Math.sin(ARROW_HEAD_SPREAD);
+
+interface ArrowMarkerGeometry {
+  key: "start" | "end";
+  d: string;
+  filled: boolean;
+  strokeWidth?: number;
+}
+
+interface ArrowEndpointFrame {
+  point: Point;
+  outward: Point;
+  perpendicular: Point;
+}
+
+function getArrowArcLength(element: ArrowElement) {
+  let length = 0;
+  let previous = getArrowPointAt(element, 0);
+  for (let index = 1; index <= 24; index += 1) {
+    const point = getArrowPointAt(element, index / 24);
+    length += Math.hypot(point.x - previous.x, point.y - previous.y);
+    previous = point;
+  }
+  return length;
+}
+
+function findArrowTrimParameter(
+  element: ArrowElement,
+  fromStart: boolean,
+  distance: number,
 ) {
-  const angle = Math.atan2(endY - startY, endX - startX);
-  const size = Math.max(15, strokeWidth * 5.2);
-  const spread = Math.PI / 6.8;
-  const x1 = endX - size * Math.cos(angle - spread);
-  const y1 = endY - size * Math.sin(angle - spread);
-  const x2 = endX - size * Math.cos(angle + spread);
-  const y2 = endY - size * Math.sin(angle + spread);
+  if (distance <= 0.001) return fromStart ? 0 : 1;
+  const curve = getArrowCurve(element);
+  if (Math.abs(curve.bend) < 0.001) {
+    const chordLength = Math.hypot(
+      curve.end.x - curve.start.x,
+      curve.end.y - curve.start.y,
+    );
+    if (chordLength <= 0.001) return fromStart ? 0 : 1;
+    const fraction = Math.min(0.38, distance / chordLength);
+    return fromStart ? fraction : 1 - fraction;
+  }
+  const target = Math.min(distance, getArrowArcLength(element) * 0.38);
+  if (target <= 0.001) return fromStart ? 0 : 1;
+  const endpoint = fromStart ? curve.start : curve.end;
+  const steps = 36;
+  let previousT = fromStart ? 0 : 1;
+  let previousDistance = 0;
+  for (let index = 1; index <= steps; index += 1) {
+    const t = fromStart ? index / steps : 1 - index / steps;
+    const point = getArrowPointAt(element, t);
+    const distanceFromEnd = Math.hypot(
+      point.x - endpoint.x,
+      point.y - endpoint.y,
+    );
+    if (distanceFromEnd >= target) {
+      const span = distanceFromEnd - previousDistance;
+      const ratio = span > 0.001 ? (target - previousDistance) / span : 1;
+      return previousT + (t - previousT) * Math.min(1, Math.max(0, ratio));
+    }
+    previousT = t;
+    previousDistance = distanceFromEnd;
+  }
+  return fromStart ? 0.38 : 0.62;
+}
+
+function getArrowEndpointFrame(
+  element: ArrowElement,
+  at: "start" | "end",
+): ArrowEndpointFrame {
+  const curve = getArrowCurve(element);
+  const chordX = curve.end.x - curve.start.x;
+  const chordY = curve.end.y - curve.start.y;
+  const chordLength = Math.hypot(chordX, chordY);
+  const fallbackX = chordLength > 0.001 ? chordX / chordLength : 1;
+  const fallbackY = chordLength > 0.001 ? chordY / chordLength : 0;
+  const rawX =
+    at === "start"
+      ? curve.control.x - curve.start.x
+      : curve.end.x - curve.control.x;
+  const rawY =
+    at === "start"
+      ? curve.control.y - curve.start.y
+      : curve.end.y - curve.control.y;
+  const rawLength = Math.hypot(rawX, rawY);
+  let outwardX = rawLength > 0.001 ? rawX / rawLength : fallbackX;
+  let outwardY = rawLength > 0.001 ? rawY / rawLength : fallbackY;
+  if (at === "start") {
+    outwardX = -outwardX;
+    outwardY = -outwardY;
+  }
   return {
-    line: `M ${startX} ${startY} L ${
-      endX - (endX - startX) * 0.08
-    } ${endY - (endY - startY) * 0.08}`,
-    head: `M ${endX} ${endY} L ${x1} ${y1} L ${x2} ${y2} Z`,
+    point: at === "start" ? curve.start : curve.end,
+    outward: { x: outwardX, y: outwardY },
+    perpendicular: { x: -outwardY, y: outwardX },
   };
+}
+
+function getArrowMarkerGeometry(
+  marker: ArrowMarker,
+  frame: ArrowEndpointFrame,
+  size: number,
+  width: number,
+): Omit<ArrowMarkerGeometry, "key"> | null {
+  if (marker === "none") return null;
+  const { point, outward, perpendicular } = frame;
+  const baseCenter = {
+    x: point.x - outward.x * size * ARROW_HEAD_COS,
+    y: point.y - outward.y * size * ARROW_HEAD_COS,
+  };
+  const wing = size * ARROW_HEAD_SIN;
+  const wingA = {
+    x: baseCenter.x + perpendicular.x * wing,
+    y: baseCenter.y + perpendicular.y * wing,
+  };
+  const wingB = {
+    x: baseCenter.x - perpendicular.x * wing,
+    y: baseCenter.y - perpendicular.y * wing,
+  };
+  if (marker === "triangle") {
+    return {
+      d: `M ${point.x} ${point.y} L ${wingA.x} ${wingA.y} L ${wingB.x} ${wingB.y} Z`,
+      filled: true,
+    };
+  }
+  if (marker === "open") {
+    return {
+      d: `M ${wingA.x} ${wingA.y} L ${point.x} ${point.y} L ${wingB.x} ${wingB.y}`,
+      filled: false,
+      strokeWidth: Math.max(1.6, width * 0.9),
+    };
+  }
+  if (marker === "circle") {
+    const radius = Math.max(3.2, width * 1.35, size * 0.24);
+    const cx = point.x - outward.x * radius;
+    const cy = point.y - outward.y * radius;
+    return {
+      d: `M ${cx - radius} ${cy} A ${radius} ${radius} 0 1 0 ${
+        cx + radius
+      } ${cy} A ${radius} ${radius} 0 1 0 ${cx - radius} ${cy} Z`,
+      filled: true,
+    };
+  }
+  const along = size * 0.34;
+  const across = size * 0.26;
+  const center = {
+    x: point.x - outward.x * along,
+    y: point.y - outward.y * along,
+  };
+  const back = {
+    x: point.x - outward.x * along * 2,
+    y: point.y - outward.y * along * 2,
+  };
+  const sideA = {
+    x: center.x + perpendicular.x * across,
+    y: center.y + perpendicular.y * across,
+  };
+  const sideB = {
+    x: center.x - perpendicular.x * across,
+    y: center.y - perpendicular.y * across,
+  };
+  return {
+    d: `M ${point.x} ${point.y} L ${sideA.x} ${sideA.y} L ${back.x} ${back.y} L ${sideB.x} ${sideB.y} Z`,
+    filled: true,
+  };
+}
+
+function getArrowMarkerTrimDistance(
+  marker: ArrowMarker,
+  size: number,
+  width: number,
+) {
+  if (marker === "none") return 0;
+  if (marker === "open") return width * 0.45;
+  if (marker === "triangle") return size * ARROW_HEAD_COS * 0.96;
+  if (marker === "circle") {
+    return Math.max(3.2, width * 1.35, size * 0.24) * 1.5;
+  }
+  return size * 0.68;
+}
+
+function getArrowDashArray(
+  lineStyle: ArrowLineStyle | undefined,
+  width: number,
+) {
+  if (lineStyle === "dashed") {
+    const dash = Number(Math.max(8, width * 3.2).toFixed(2));
+    const gap = Number(Math.max(5, width * 2.1).toFixed(2));
+    return `${dash} ${gap}`;
+  }
+  if (lineStyle === "dotted") {
+    const dash = Number(Math.max(0.6, width * 0.45).toFixed(2));
+    const gap = Number(Math.max(4.5, width * 1.8).toFixed(2));
+    return `${dash} ${gap}`;
+  }
+  return undefined;
+}
+
+function getArrowRenderPath(element: ArrowElement) {
+  const curve = getArrowCurve(element);
+  const { start, control, end, bend } = curve;
+  const size = Math.max(15, element.width * 5.2);
+  const startMarker = element.startMarker ?? "none";
+  const endMarker = element.endMarker ?? "triangle";
+  const startDistance = getArrowMarkerTrimDistance(
+    startMarker,
+    size,
+    element.width,
+  );
+  const endDistance = getArrowMarkerTrimDistance(
+    endMarker,
+    size,
+    element.width,
+  );
+  let startT = findArrowTrimParameter(element, true, startDistance);
+  let endT = findArrowTrimParameter(element, false, endDistance);
+  if (endT - startT < 0.02) {
+    startT = 0;
+    endT = 1;
+  }
+  const lineStart = getArrowPointAt(element, startT);
+  const lineEnd = getArrowPointAt(element, endT);
+  let line: string;
+  if (Math.abs(bend) < 0.001) {
+    line = `M ${lineStart.x} ${lineStart.y} L ${lineEnd.x} ${lineEnd.y}`;
+  } else {
+    const span = endT - startT;
+    const secondX = start.x - 2 * control.x + end.x;
+    const secondY = start.y - 2 * control.y + end.y;
+    const lineControlX =
+      (lineStart.x + lineEnd.x - span * span * secondX) / 2;
+    const lineControlY =
+      (lineStart.y + lineEnd.y - span * span * secondY) / 2;
+    line = `M ${lineStart.x} ${lineStart.y} Q ${lineControlX} ${lineControlY} ${lineEnd.x} ${lineEnd.y}`;
+  }
+  const markers: ArrowMarkerGeometry[] = [];
+  const startShape = getArrowMarkerGeometry(
+    startMarker,
+    getArrowEndpointFrame(element, "start"),
+    size,
+    element.width,
+  );
+  if (startShape) markers.push({ key: "start", ...startShape });
+  const endShape = getArrowMarkerGeometry(
+    endMarker,
+    getArrowEndpointFrame(element, "end"),
+    size,
+    element.width,
+  );
+  if (endShape) markers.push({ key: "end", ...endShape });
+  return {
+    line,
+    dashArray: getArrowDashArray(element.lineStyle, element.width),
+    markers,
+  };
+}
+
+function ArrowMarkerPreview({
+  marker,
+  side,
+}: {
+  marker: ArrowMarker;
+  side: "start" | "end";
+}) {
+  const lineEnd =
+    marker === "none"
+      ? 24
+      : marker === "open"
+        ? 23
+        : marker === "triangle"
+          ? 17.5
+          : marker === "circle"
+            ? 17
+            : 16;
+  return (
+    <svg viewBox="0 0 28 18" aria-hidden="true">
+      <g transform={side === "start" ? "translate(28 0) scale(-1 1)" : undefined}>
+        <line
+          x1="3"
+          y1="9"
+          x2={lineEnd}
+          y2="9"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+        {marker === "triangle" ? (
+          <path d="M 25 9 L 17.5 4 L 17.5 14 Z" fill="currentColor" />
+        ) : null}
+        {marker === "open" ? (
+          <path
+            d="M 18 4 L 25 9 L 18 14"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : null}
+        {marker === "circle" ? (
+          <circle cx="20.5" cy="9" r="3.5" fill="currentColor" />
+        ) : null}
+        {marker === "diamond" ? (
+          <path d="M 25 9 L 21 4.8 L 16 9 L 21 13.2 Z" fill="currentColor" />
+        ) : null}
+      </g>
+    </svg>
+  );
+}
+
+function ArrowLineStylePreview({ lineStyle }: { lineStyle: ArrowLineStyle }) {
+  const dashArray =
+    lineStyle === "dashed" ? "5 3.6" : lineStyle === "dotted" ? "0.6 3.2" : undefined;
+  return (
+    <svg viewBox="0 0 40 16" aria-hidden="true">
+      <line
+        x1="4"
+        y1="8"
+        x2="36"
+        y2="8"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeDasharray={dashArray}
+      />
+    </svg>
+  );
 }
 
 function FreehandElementView({ element }: { element: FreehandElement }) {
@@ -418,32 +760,74 @@ function ShapeGeometry({ element }: { element: ShapeElement }) {
 function BoardElementView({
   element,
   dark = false,
+  selected = false,
 }: {
   element: BoardElement;
   dark?: boolean;
+  selected?: boolean;
 }) {
   if (element.type === "freehand") {
     return <FreehandElementView element={element} />;
   }
   if (element.type === "arrow") {
-    const arrow = getArrowHeadPath(
-      element.startX,
-      element.startY,
-      element.endX,
-      element.endY,
-      element.width,
-    );
+    const arrow = getArrowRenderPath(element);
     const labelBounds = getArrowLabelBounds(element);
     return (
       <g>
+        {selected ? (
+          <>
+            <path
+              data-live-only
+              d={arrow.line}
+              fill="none"
+              stroke="#3975e8"
+              strokeOpacity="0.22"
+              strokeWidth={element.width + 7}
+              strokeLinecap="round"
+            />
+            {arrow.markers.map((marker) => (
+              <path
+                key={`halo-${marker.key}`}
+                data-live-only
+                d={marker.d}
+                fill="none"
+                stroke="#3975e8"
+                strokeOpacity="0.22"
+                strokeWidth={4}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ))}
+          </>
+        ) : null}
         <path
           d={arrow.line}
           fill="none"
           stroke={element.color}
           strokeWidth={element.width}
           strokeLinecap="round"
+          strokeDasharray={arrow.dashArray}
         />
-        <path d={arrow.head} fill={element.color} stroke="none" />
+        {arrow.markers.map((marker) =>
+          marker.filled ? (
+            <path
+              key={`marker-${marker.key}`}
+              d={marker.d}
+              fill={element.color}
+              stroke="none"
+            />
+          ) : (
+            <path
+              key={`marker-${marker.key}`}
+              d={marker.d}
+              fill="none"
+              stroke={element.color}
+              strokeWidth={marker.strokeWidth}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ),
+        )}
         {labelBounds ? (
           <foreignObject
             x={labelBounds.x}
@@ -829,6 +1213,12 @@ export default function DrawingCanvas({
   );
   const [fillColor, setFillColor] = useState(BOARD_FILL_COLORS[0]);
   const [strokeWidth, setStrokeWidth] = useState(3);
+  const [arrowStartMarker, setArrowStartMarker] =
+    useState<ArrowMarker>("none");
+  const [arrowEndMarker, setArrowEndMarker] =
+    useState<ArrowMarker>("triangle");
+  const [arrowLineStyle, setArrowLineStyle] =
+    useState<ArrowLineStyle>("solid");
   const [selection, setSelection] = useState<Selection>(null);
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [draftElement, setDraftElement] = useState<BoardElement | null>(null);
@@ -1057,6 +1447,43 @@ export default function DrawingCanvas({
           return { ...element, width };
         }
         return element;
+      });
+    },
+    [selection, updateSelectedElement],
+  );
+
+  const applyArrowMarker = useCallback(
+    (side: "start" | "end", marker: ArrowMarker) => {
+      if (side === "start") setArrowStartMarker(marker);
+      else setArrowEndMarker(marker);
+      if (!selection || selection.type !== "element") return;
+      updateSelectedElement((element) => {
+        if (element.type !== "arrow") return element;
+        const next: ArrowElement = { ...element };
+        if (side === "start") {
+          if (marker === "none") delete next.startMarker;
+          else next.startMarker = marker;
+        } else if (marker === "triangle") {
+          delete next.endMarker;
+        } else {
+          next.endMarker = marker;
+        }
+        return next;
+      });
+    },
+    [selection, updateSelectedElement],
+  );
+
+  const applyArrowLineStyle = useCallback(
+    (lineStyle: ArrowLineStyle) => {
+      setArrowLineStyle(lineStyle);
+      if (!selection || selection.type !== "element") return;
+      updateSelectedElement((element) => {
+        if (element.type !== "arrow") return element;
+        const next: ArrowElement = { ...element };
+        if (lineStyle === "solid") delete next.lineStyle;
+        else next.lineStyle = lineStyle;
+        return next;
       });
     },
     [selection, updateSelectedElement],
@@ -1490,6 +1917,15 @@ export default function DrawingCanvas({
           width: strokeWidth,
           text: "",
           labelT: 0.5,
+          ...(arrowStartMarker !== "none"
+            ? { startMarker: arrowStartMarker }
+            : {}),
+          ...(arrowEndMarker !== "triangle"
+            ? { endMarker: arrowEndMarker }
+            : {}),
+          ...(arrowLineStyle !== "solid"
+            ? { lineStyle: arrowLineStyle }
+            : {}),
           ...(interaction.startBinding
             ? { startBinding: interaction.startBinding }
             : {}),
@@ -1551,6 +1987,40 @@ export default function DrawingCanvas({
         }));
         return;
       }
+      if (interaction.kind === "bend-arrow") {
+        const currentArrow = currentElements.find(
+          (element): element is ArrowElement =>
+            element.id === interaction.id && element.type === "arrow",
+        );
+        if (!currentArrow) return;
+        const { normal } = getArrowCurve(currentArrow);
+        const delta =
+          (world.x - interaction.start.x) * normal.x +
+          (world.y - interaction.start.y) * normal.y;
+        const bend = Math.max(
+          -4000,
+          Math.min(
+            4000,
+            interaction.originalBend + delta / interaction.bendFactor,
+          ),
+        );
+        if (
+          !interaction.changed &&
+          Math.abs(bend - interaction.originalBend) * zoom < 1.2
+        ) {
+          return;
+        }
+        interaction.changed = true;
+        updateSceneLive((previous) => ({
+          ...previous,
+          elements: previous.elements.map((element) =>
+            element.id === interaction.id && element.type === "arrow"
+              ? { ...element, bend: Math.abs(bend) < 0.001 ? undefined : bend }
+              : element,
+          ),
+        }));
+        return;
+      }
       if (interaction.kind === "move-label") {
         const currentArrow = sceneRef.current.elements.find(
           (element): element is ArrowElement =>
@@ -1560,11 +2030,8 @@ export default function DrawingCanvas({
         const dx = currentArrow.endX - currentArrow.startX;
         const dy = currentArrow.endY - currentArrow.startY;
         const lengthSquared = dx * dx + dy * dy || 1;
-        const rawT =
-          ((world.x - currentArrow.startX) * dx +
-            (world.y - currentArrow.startY) * dy) /
-          lengthSquared;
-        const labelT = Math.min(0.96, Math.max(0.04, rawT));
+        const nearest = findNearestPointOnArrow(currentArrow, world);
+        const labelT = Math.min(0.96, Math.max(0.04, nearest.t));
         if (
           !interaction.changed &&
           Math.abs(labelT - currentArrow.labelT) *
@@ -1632,6 +2099,9 @@ export default function DrawingCanvas({
       }
     },
     [
+      arrowEndMarker,
+      arrowLineStyle,
+      arrowStartMarker,
       fillColor,
       getCanvasArea,
       setViewportState,
@@ -1698,7 +2168,8 @@ export default function DrawingCanvas({
       } else if (
         (interaction.kind === "move" ||
           interaction.kind === "resize" ||
-          interaction.kind === "move-label") &&
+          interaction.kind === "move-label" ||
+          interaction.kind === "bend-arrow") &&
         interaction.changed
       ) {
         commitSnapshot(interaction.snapshot);
@@ -1949,9 +2420,43 @@ export default function DrawingCanvas({
     updateConnectionHint(null);
   };
 
+  const resetArrowBend = (id: string) => {
+    const arrow = sceneRef.current.elements.find(
+      (element): element is ArrowElement =>
+        element.id === id && element.type === "arrow",
+    );
+    if (!arrow || arrow.bend === undefined) return;
+    setSceneWithHistory((previous) => ({
+      ...previous,
+      elements: previous.elements.map((element) => {
+        if (element.id !== id || element.type !== "arrow") return element;
+        const next: ArrowElement = { ...element };
+        delete next.bend;
+        return next;
+      }),
+    }));
+  };
+
   const handleStageDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (inline) event.stopPropagation();
     const world = toWorld(event.clientX, event.clientY);
+    if (tool === "select" && selection?.type === "element") {
+      const selectedArrow = sceneRef.current.elements.find(
+        (element): element is ArrowElement =>
+          element.id === selection.id && element.type === "arrow",
+      );
+      if (selectedArrow) {
+        const handlePoint = getArrowBendHandlePoint(selectedArrow);
+        if (
+          Math.hypot(world.x - handlePoint.x, world.y - handlePoint.y) *
+            viewportRef.current.zoom <=
+          12
+        ) {
+          resetArrowBend(selectedArrow.id);
+          return;
+        }
+      }
+    }
     const hit = hitTestElement(sceneRef.current.elements, world);
     if (
       hit &&
@@ -1998,6 +2503,27 @@ export default function DrawingCanvas({
         height: element.height,
       },
       originalElement: element,
+      snapshot: cloneScene(sceneRef.current),
+      changed: false,
+    });
+  };
+
+  const startArrowBend = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    arrow: ArrowElement,
+  ) => {
+    event.stopPropagation();
+    event.preventDefault();
+    updateSnapGuides([]);
+    updateConnectionHint(null);
+    const { t } = getArrowBendHandleInfo(arrow);
+    beginInteraction({
+      kind: "bend-arrow",
+      pointerId: event.pointerId,
+      id: arrow.id,
+      start: toWorld(event.clientX, event.clientY),
+      originalBend: arrow.bend ?? 0,
+      bendFactor: Math.max(0.12, 4 * t * (1 - t)),
       snapshot: cloneScene(sceneRef.current),
       changed: false,
     });
@@ -2293,6 +2819,32 @@ export default function DrawingCanvas({
     () => (selectedBoardElement ? getElementBounds(selectedBoardElement) : null),
     [selectedBoardElement],
   );
+  const selectedArrow =
+    selectedBoardElement?.type === "arrow" ? selectedBoardElement : null;
+  const showArrowStyleOptions =
+    Boolean(selectedArrow) || (!selectedBoardElement && tool === "arrow");
+  const activeArrowStartMarker = selectedArrow?.startMarker ?? arrowStartMarker;
+  const activeArrowEndMarker = selectedArrow?.endMarker ?? arrowEndMarker;
+  const activeArrowLineStyle = selectedArrow?.lineStyle ?? arrowLineStyle;
+  const activeStrokeColor =
+    selectedBoardElement?.type === "shape"
+      ? selectedBoardElement.stroke
+      : selectedBoardElement?.type === "arrow" ||
+          selectedBoardElement?.type === "freehand" ||
+          selectedBoardElement?.type === "text"
+        ? selectedBoardElement.color
+        : strokeColor;
+  const activeStrokeWidth =
+    selectedBoardElement?.type === "shape"
+      ? selectedBoardElement.strokeWidth
+      : selectedBoardElement?.type === "arrow" ||
+          selectedBoardElement?.type === "freehand"
+        ? selectedBoardElement.width
+        : strokeWidth;
+  const arrowBendHandlePoint = useMemo(
+    () => (selectedArrow ? getArrowBendHandlePoint(selectedArrow) : null),
+    [selectedArrow],
+  );
 
   const visiblePortElements = useMemo(() => {
     if (editing) return [];
@@ -2362,8 +2914,13 @@ export default function DrawingCanvas({
   );
 
   const elementStylePanelPlacement = useMemo(
-    () => getStylePanelPlacement(selectedBoardBounds, 256, 110),
-    [getStylePanelPlacement, selectedBoardBounds],
+    () =>
+      getStylePanelPlacement(
+        selectedBoardBounds,
+        showArrowStyleOptions ? 286 : 256,
+        showArrowStyleOptions ? 206 : 110,
+      ),
+    [getStylePanelPlacement, selectedBoardBounds, showArrowStyleOptions],
   );
   const mindmapStylePanelPlacement = useMemo(
     () =>
@@ -2638,6 +3195,7 @@ export default function DrawingCanvas({
                   key={element.id}
                   element={element}
                   dark={isDark}
+                  selected={selectedBoardElement?.id === element.id}
                 />
               ))}
               {draftElement && (
@@ -2651,14 +3209,11 @@ export default function DrawingCanvas({
           </svg>
 
           {selectedBoardElement &&
-            selectedBoardBounds && (
+            selectedBoardBounds &&
+            (selectedBoardElement.type === "shape" ||
+              selectedBoardElement.type === "text") && (
               <div
-                className={`board-selection-frame ${
-                  selectedBoardElement.type === "shape" ||
-                  selectedBoardElement.type === "text"
-                    ? "is-resizable"
-                    : ""
-                }`}
+                className="board-selection-frame is-resizable"
                 style={toScreenBounds(selectedBoardBounds)}
               >
                 {["nw", "ne", "sw", "se"].map((handle) => (
@@ -2676,6 +3231,25 @@ export default function DrawingCanvas({
                   />
                 ))}
               </div>
+            )}
+
+          {selectedArrow &&
+            arrowBendHandlePoint &&
+            tool === "select" &&
+            !editing && (
+              <button
+                type="button"
+                className="board-arrow-bend-handle"
+                style={{
+                  left: arrowBendHandlePoint.x * viewport.zoom + viewport.x,
+                  top: arrowBendHandlePoint.y * viewport.zoom + viewport.y,
+                }}
+                aria-label="拖动弯曲箭头"
+                title="拖动弯曲箭头，双击恢复直线"
+                onPointerDown={(event) =>
+                  startArrowBend(event, selectedArrow)
+                }
+              />
             )}
 
           {(snapGuides.length > 0 || visiblePortElements.length > 0) && (
@@ -3025,7 +3599,7 @@ export default function DrawingCanvas({
                     key={color}
                     type="button"
                     className={`drawing-swatch ${
-                      strokeColor === color ? "active" : ""
+                      activeStrokeColor === color ? "active" : ""
                     }`}
                     style={{ background: color }}
                     aria-label={`描边颜色 ${color}`}
@@ -3035,26 +3609,28 @@ export default function DrawingCanvas({
                 ))}
               </div>
             </div>
-            <div className="drawing-style-section">
-              <span className="drawing-style-label">填充</span>
-              <div className="drawing-swatches fill">
-                {BOARD_FILL_COLORS.map((color, index) => (
-                  <button
-                    key={color}
-                    type="button"
-                    className={`drawing-swatch ${
-                      fillColor === color ? "active" : ""
-                    } ${index === 0 ? "clear" : ""}`}
-                    style={{
-                      background: index === 0 ? "var(--bg-elevated)" : color,
-                    }}
-                    aria-label={index === 0 ? "无填充" : `填充颜色 ${index}`}
-                    title={index === 0 ? "无填充" : color}
-                    onClick={() => applyFillColor(color)}
-                  />
-                ))}
+            {!showArrowStyleOptions ? (
+              <div className="drawing-style-section">
+                <span className="drawing-style-label">填充</span>
+                <div className="drawing-swatches fill">
+                  {BOARD_FILL_COLORS.map((color, index) => (
+                    <button
+                      key={color}
+                      type="button"
+                      className={`drawing-swatch ${
+                        fillColor === color ? "active" : ""
+                      } ${index === 0 ? "clear" : ""}`}
+                      style={{
+                        background: index === 0 ? "var(--bg-elevated)" : color,
+                      }}
+                      aria-label={index === 0 ? "无填充" : `填充颜色 ${index}`}
+                      title={index === 0 ? "无填充" : color}
+                      onClick={() => applyFillColor(color)}
+                    />
+                  ))}
+                </div>
               </div>
-            </div>
+            ) : null}
             <div className="drawing-style-section">
               <span className="drawing-style-label">粗细</span>
               <div className="drawing-widths">
@@ -3063,7 +3639,7 @@ export default function DrawingCanvas({
                     key={width}
                     type="button"
                     className={`drawing-width-button ${
-                      strokeWidth === width ? "active" : ""
+                      activeStrokeWidth === width ? "active" : ""
                     }`}
                     onClick={() => applyStrokeWidth(width)}
                     aria-label={`线条粗细 ${width}`}
@@ -3074,6 +3650,60 @@ export default function DrawingCanvas({
                 ))}
               </div>
             </div>
+            {showArrowStyleOptions ? (
+              <>
+                <div className="drawing-style-section">
+                  <span className="drawing-style-label">线型</span>
+                  <div className="drawing-arrow-options">
+                    {ARROW_LINE_STYLES.map((lineStyle) => (
+                      <button
+                        key={lineStyle}
+                        type="button"
+                        className={`drawing-arrow-option is-wide ${
+                          activeArrowLineStyle === lineStyle ? "active" : ""
+                        }`}
+                        onClick={() => applyArrowLineStyle(lineStyle)}
+                        aria-label={`线型：${ARROW_LINE_STYLE_LABELS[lineStyle]}`}
+                        title={ARROW_LINE_STYLE_LABELS[lineStyle]}
+                      >
+                        <ArrowLineStylePreview lineStyle={lineStyle} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {(["start", "end"] as const).map((side) => (
+                  <div key={side} className="drawing-style-section">
+                    <span className="drawing-style-label">
+                      {side === "start" ? "起点" : "终点"}
+                    </span>
+                    <div className="drawing-arrow-options">
+                      {ARROW_MARKERS.map((marker) => {
+                        const active =
+                          side === "start"
+                            ? activeArrowStartMarker === marker
+                            : activeArrowEndMarker === marker;
+                        return (
+                          <button
+                            key={marker}
+                            type="button"
+                            className={`drawing-arrow-option ${
+                              active ? "active" : ""
+                            }`}
+                            onClick={() => applyArrowMarker(side, marker)}
+                            aria-label={`${
+                              side === "start" ? "起点" : "终点"
+                            }：${ARROW_MARKER_LABELS[marker]}`}
+                            title={ARROW_MARKER_LABELS[marker]}
+                          >
+                            <ArrowMarkerPreview marker={marker} side={side} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </>
+            ) : null}
           </div>
         ) : null}
 
