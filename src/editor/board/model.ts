@@ -1171,6 +1171,7 @@ export function exportSceneSvg(
   svg: SVGSVGElement | null,
   scene: BoardScene,
   theme: "light" | "dark",
+  backgroundOverride?: string,
 ): string {
   if (!svg) return "";
   const clone = svg.cloneNode(true) as SVGSVGElement;
@@ -1206,7 +1207,10 @@ export function exportSceneSvg(
   background.setAttribute("width", String(width));
   background.setAttribute("height", String(height));
   background.setAttribute("rx", "18");
-  background.setAttribute("fill", theme === "dark" ? "#1d201f" : "#ffffff");
+  background.setAttribute(
+    "fill",
+    backgroundOverride ?? (theme === "dark" ? "#1d201f" : "#ffffff"),
+  );
   clone.insertBefore(background, clone.firstChild);
 
   return new XMLSerializer().serializeToString(clone);

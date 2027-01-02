@@ -40,6 +40,17 @@ import {
 } from "../lib/agent/providers";
 import { normalizeReasoningLevel } from "../lib/agent/reasoning";
 import { parseShortcutOverrides } from "../lib/shortcuts";
+import {
+  APPEARANCE_FONT_LIMITS,
+  DEFAULT_CODE_FONT_FAMILY,
+  DEFAULT_FONT_FAMILY,
+} from "../theme/appearance";
+import {
+  DEFAULT_DARK_THEME_ID,
+  DEFAULT_LIGHT_THEME_ID,
+  parseCustomThemes,
+} from "../theme/presets";
+import type { CodeFontFamilyId, FontFamilyId } from "../types";
 
 export type OverlayName =
   | "search"
@@ -67,8 +78,17 @@ const REASONING_LEVELS: AgentReasoningLevel[] = [
 
 const DEFAULT_SETTINGS: EditorSettings = {
   theme: "light",
-  fontFamily: "rounded",
-  fontSize: 15,
+  lightThemeId: DEFAULT_LIGHT_THEME_ID,
+  darkThemeId: DEFAULT_DARK_THEME_ID,
+  customThemes: [],
+  uiFontFamily: DEFAULT_FONT_FAMILY,
+  uiFontSize: APPEARANCE_FONT_LIMITS.ui.default,
+  editorFontFamily: DEFAULT_FONT_FAMILY,
+  editorFontSize: APPEARANCE_FONT_LIMITS.editor.default,
+  codeFontFamily: DEFAULT_CODE_FONT_FAMILY,
+  codeFontSize: APPEARANCE_FONT_LIMITS.code.default,
+  agentFontFamily: DEFAULT_FONT_FAMILY,
+  agentFontSize: APPEARANCE_FONT_LIMITS.agent.default,
   lineHeight: 1.62,
   paperWidth: 820,
   autoSaveDelay: 800,
@@ -92,17 +112,59 @@ const DEFAULT_SETTINGS: EditorSettings = {
   updateCustomMirror: "",
 };
 
+function normalizeFontFamily(
+  value: string | undefined,
+  fallback: FontFamilyId,
+): FontFamilyId {
+  return value === "pingfang" || value === "system" || value === "rounded"
+    ? value
+    : fallback;
+}
+
+function normalizeCodeFontFamily(
+  value: string | undefined,
+  fallback: CodeFontFamilyId,
+): CodeFontFamilyId {
+  return value === "jetbrains" ||
+    value === "cascadia" ||
+    value === "consolas" ||
+    value === "system"
+    ? value
+    : fallback;
+}
+
+function normalizeFontSize(
+  value: string | undefined,
+  limits: { min: number; max: number; default: number },
+): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return limits.default;
+  return Math.max(limits.min, Math.min(limits.max, Math.round(parsed)));
+}
+
 function parseSettings(raw: Record<string, string>): EditorSettings {
   const theme =
     raw.theme === "dark" || raw.theme === "system" || raw.theme === "light"
       ? raw.theme
       : DEFAULT_SETTINGS.theme;
-  const fontFamily =
-    raw.fontFamily === "pingfang" ||
-    raw.fontFamily === "system" ||
-    raw.fontFamily === "rounded"
-      ? raw.fontFamily
-      : DEFAULT_SETTINGS.fontFamily;
+  const legacyFontFamily = normalizeFontFamily(
+    raw.fontFamily,
+    DEFAULT_SETTINGS.uiFontFamily,
+  );
+  const uiFontFamily = normalizeFontFamily(raw.uiFontFamily, legacyFontFamily);
+  const editorFontFamily = normalizeFontFamily(
+    raw.editorFontFamily,
+    legacyFontFamily,
+  );
+  const codeFontFamily = normalizeCodeFontFamily(
+    raw.codeFontFamily,
+    DEFAULT_SETTINGS.codeFontFamily,
+  );
+  const agentFontFamily = normalizeFontFamily(
+    raw.agentFontFamily,
+    DEFAULT_SETTINGS.agentFontFamily,
+  );
+  const customThemes = parseCustomThemes(raw.customThemes);
   const updateDownloadSource: UpdateDownloadSource =
     raw.updateDownloadSource === "github" ||
     raw.updateDownloadSource === "custom" ||
@@ -163,8 +225,30 @@ function parseSettings(raw: Record<string, string>): EditorSettings {
   const agentFileWrite = raw.agentFileWrite === "true";
   return {
     theme,
-    fontFamily,
-    fontSize: Number(raw.fontSize) || DEFAULT_SETTINGS.fontSize,
+    lightThemeId:
+      raw.lightThemeId?.trim() || DEFAULT_SETTINGS.lightThemeId,
+    darkThemeId: raw.darkThemeId?.trim() || DEFAULT_SETTINGS.darkThemeId,
+    customThemes,
+    uiFontFamily,
+    uiFontSize: normalizeFontSize(
+      raw.uiFontSize,
+      APPEARANCE_FONT_LIMITS.ui,
+    ),
+    editorFontFamily,
+    editorFontSize: normalizeFontSize(
+      raw.editorFontSize ?? raw.fontSize,
+      APPEARANCE_FONT_LIMITS.editor,
+    ),
+    codeFontFamily,
+    codeFontSize: normalizeFontSize(
+      raw.codeFontSize,
+      APPEARANCE_FONT_LIMITS.code,
+    ),
+    agentFontFamily,
+    agentFontSize: normalizeFontSize(
+      raw.agentFontSize,
+      APPEARANCE_FONT_LIMITS.agent,
+    ),
     lineHeight: Number(raw.lineHeight) || DEFAULT_SETTINGS.lineHeight,
     paperWidth: Number(raw.paperWidth) || DEFAULT_SETTINGS.paperWidth,
     autoSaveDelay: Number(raw.autoSaveDelay) || DEFAULT_SETTINGS.autoSaveDelay,

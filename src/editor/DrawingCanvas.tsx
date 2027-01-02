@@ -32,6 +32,7 @@ import {
   ZoomOut,
 } from "../components/ui/icons";
 import { uid } from "../lib/utils";
+import { useActiveThemePalette } from "../theme/runtime";
 import type { DrawingKind } from "./bridge";
 import {
   findArrowTargetPort,
@@ -1203,13 +1204,16 @@ export default function DrawingCanvas({
   onChange,
   resultGetterRef,
 }: DrawingCanvasProps) {
+  const activeTheme = useActiveThemePalette();
   const [scene, setScene] = useState<BoardScene>(() =>
     parseBoardScene(initialSceneRaw, initialKind, initialTitle),
   );
   const [title, setTitle] = useState(initialTitle || "未命名画布");
   const [tool, setTool] = useState<BoardTool>("select");
   const [strokeColor, setStrokeColor] = useState(() =>
-    theme === "dark" ? "#d7dedb" : BOARD_STROKE_COLORS[0],
+    theme === "dark"
+      ? activeTheme.tokens.textPrimary
+      : BOARD_STROKE_COLORS[0],
   );
   const [fillColor, setFillColor] = useState(BOARD_FILL_COLORS[0]);
   const [strokeWidth, setStrokeWidth] = useState(3);
@@ -1747,14 +1751,19 @@ export default function DrawingCanvas({
     if (saving) return;
     setSaving(true);
     const current = syncSceneBindings(sceneRef.current);
-    const exported = exportSceneSvg(svgRef.current, current, theme);
+    const exported = exportSceneSvg(
+      svgRef.current,
+      current,
+      theme,
+      activeTheme.tokens.boardBg,
+    );
     onSave({
       kind: sceneIncludesMindmap(current) ? "mindmap" : "board",
       scene: JSON.stringify(current),
       svg: exported,
       title: title.trim() || "未命名画布",
     });
-  }, [onSave, saving, theme, title]);
+  }, [activeTheme, onSave, saving, theme, title]);
 
   const toWorld = useCallback(
     (clientX: number, clientY: number): Point => {
@@ -2588,12 +2597,17 @@ export default function DrawingCanvas({
       onChange({
         kind: sceneIncludesMindmap(current) ? "mindmap" : "board",
         scene: sceneString,
-        svg: exportSceneSvg(svgRef.current, current, theme),
+        svg: exportSceneSvg(
+          svgRef.current,
+          current,
+          theme,
+          activeTheme.tokens.boardBg,
+        ),
         title: title.trim() || "未命名画布",
       });
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [onChange, scene, theme, title]);
+  }, [activeTheme, onChange, scene, theme, title]);
 
   useEffect(() => {
     if (!resultGetterRef) return;
@@ -2604,14 +2618,19 @@ export default function DrawingCanvas({
       return {
         kind: sceneIncludesMindmap(current) ? "mindmap" : "board",
         scene: sceneString,
-        svg: exportSceneSvg(svgRef.current, current, theme),
+        svg: exportSceneSvg(
+          svgRef.current,
+          current,
+          theme,
+          activeTheme.tokens.boardBg,
+        ),
         title: title.trim() || "未命名画布",
       };
     };
     return () => {
       resultGetterRef.current = null;
     };
-  }, [resultGetterRef, theme, title]);
+  }, [activeTheme, resultGetterRef, theme, title]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -3056,15 +3075,14 @@ export default function DrawingCanvas({
   }, [mindmapLayout, scene.mindmap.nodes]);
 
   const patternStyle = useMemo<CSSProperties>(() => {
-    const dotColor = isDark ? "rgba(185, 198, 191, 0.16)" : "rgba(48, 52, 59, 0.13)";
     const step = 22 * viewport.zoom;
     return {
-      backgroundColor: isDark ? "#1d201f" : "#ffffff",
-      backgroundImage: `radial-gradient(circle, ${dotColor} 1.1px, transparent 1.3px)`,
+      backgroundColor: activeTheme.tokens.boardBg,
+      backgroundImage: `radial-gradient(circle, ${activeTheme.tokens.boardDot} 1.1px, transparent 1.3px)`,
       backgroundSize: `${step}px ${step}px`,
       backgroundPosition: `${viewport.x}px ${viewport.y}px`,
     };
-  }, [isDark, viewport.x, viewport.y, viewport.zoom]);
+  }, [activeTheme, viewport.x, viewport.y, viewport.zoom]);
 
   const cursorClass =
     panning

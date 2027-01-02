@@ -18,8 +18,6 @@ import {
   Info,
   Keyboard,
   LoaderCircle,
-  Monitor,
-  Moon,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -58,7 +56,6 @@ import {
   type DocumentTemplate,
   type MemoTemplate,
 } from "../data/templates";
-import { FONT_FAMILIES } from "../theme/appearance";
 import { AppIcon, BOOK_COLORS, BOOK_ICON_CHOICES } from "./ui/Icon";
 import { ConfirmDialog, Modal } from "./ui/Modal";
 import { cn } from "../lib/utils";
@@ -68,6 +65,8 @@ import {
 } from "./settings/AgentSettingsPanel";
 import { AGENT_SETTINGS_OPEN_EVENT } from "../lib/agent/events";
 import { ShortcutsPanel } from "./settings/ShortcutsPanel";
+import { AppearancePanel } from "./settings/AppearancePanel";
+import { ThemeEmblem } from "./ui/ThemeEmblem";
 
 function HighlightText({ text, query }: { text: string; query: string }) {
   const needle = query.trim();
@@ -926,12 +925,6 @@ function SettingsModal({
     openUpdateDialog();
   };
 
-  const themes = [
-    { value: "light" as const, label: "浅色", icon: Sun },
-    { value: "dark" as const, label: "深色", icon: Moon },
-    { value: "system" as const, label: "跟随系统", icon: Monitor },
-  ];
-
   const updateSources = [
     {
       value: "auto" as const,
@@ -1041,105 +1034,18 @@ function SettingsModal({
 
         <div className="settings-content">
           {tab === "appearance" && (
-            <>
-              <h3>主题模式</h3>
-              <div className="theme-options">
-                {themes.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.value}
-                      type="button"
-                      className={cn(
-                        "theme-option",
-                        settings.theme === item.value && "active",
-                      )}
-                      onClick={() => void updateSetting("theme", item.value)}
-                    >
-                      <span className={`theme-preview theme-preview-${item.value}`}>
-                        <span />
-                        <span />
-                      </span>
-                      <span className="theme-option-label">
-                        <Icon size={15} />
-                        {item.label}
-                      </span>
-                      {settings.theme === item.value && (
-                        <span className="theme-check">
-                          <Check size={12} />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-              <h3>界面与正文字体</h3>
-              <div className="font-family-options">
-                {FONT_FAMILIES.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    className={cn(
-                      "font-family-option",
-                      settings.fontFamily === option.id && "active",
-                    )}
-                    onClick={() =>
-                      void updateSetting("fontFamily", option.id)
-                    }
-                  >
-                    <span
-                      className="font-family-sample"
-                      style={{ fontFamily: option.stack }}
-                    >
-                      Aa 中文
-                    </span>
-                    <span className="font-family-copy">
-                      <strong>{option.label}</strong>
-                      <small>{option.description}</small>
-                    </span>
-                    {settings.fontFamily === option.id && (
-                      <span className="font-family-check">
-                        <Check size={12} />
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-              <h3>写作界面</h3>
-              <SettingRow label="默认显示大纲" description="打开文档时在右侧展示目录面板">
-                <Switch
-                  checked={settings.showOutline}
-                  onChange={(checked) =>
-                    void updateSetting("showOutline", checked)
-                  }
-                  aria-label="默认显示大纲"
-                />
-              </SettingRow>
-            </>
+            <AppearancePanel />
           )}
 
           {tab === "editor" && (
             <>
               <h3>排版与性能</h3>
-              <SettingRow label="正文字号" description={`${settings.fontSize} px`}>
-                <Slider
-                  className="settings-slider"
-                  min={14}
-                  max={22}
-                  step={1}
-                  value={settings.fontSize}
-                  tooltip={{ formatter: (value) => `${value} px` }}
-                  onChange={(value) =>
-                    void updateSetting("fontSize", Number(value))
-                  }
-                />
-              </SettingRow>
               <SettingRow
                 label="行高"
                 description={`${settings.lineHeight
                   .toFixed(2)
                   .replace(/0$/, "")} 倍 · ${(
-                  settings.fontSize * settings.lineHeight
+                  settings.editorFontSize * settings.lineHeight
                 ).toFixed(1)} px`}
               >
                 <Slider
@@ -1394,7 +1300,7 @@ function SettingsModal({
           {tab === "about" && (
             <div className="about-panel">
               <div className="about-brand">
-                <img src="/maque.svg" alt="" />
+                <ThemeEmblem className="about-brand-emblem" />
                 <div>
                   <h3>麻雀文档</h3>
                   <span>

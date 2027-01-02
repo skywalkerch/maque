@@ -1,34 +1,41 @@
 import { theme as antdTheme, type ThemeConfig } from "antd";
 import type { FontFamilyId } from "../types";
 import { DEFAULT_FONT_FAMILY, getFontStack } from "./appearance";
+import type { ResolvedThemePalette } from "./types";
 
 export function getAntdTheme(
-  resolved: "light" | "dark",
+  palette: ResolvedThemePalette,
   fontFamily: FontFamilyId = DEFAULT_FONT_FAMILY,
+  fontSize = 14,
 ): ThemeConfig {
-  const dark = resolved === "dark";
-  const brand = dark ? "#2ed790" : "#00b96b";
-  const brandHover = dark ? "#52e6aa" : "#009456";
+  const dark = palette.base === "dark";
+  const tokens = palette.tokens;
 
   return {
     algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     token: {
-      colorPrimary: brand,
-      colorLink: brandHover,
-      colorInfo: brand,
-      colorSuccess: brand,
-      colorBgBase: dark ? "#141414" : "#ffffff",
-      colorBgContainer: dark ? "#1f1f1f" : "#ffffff",
-      colorBgElevated: dark ? "#242625" : "#ffffff",
-      colorBgLayout: dark ? "#181a19" : "#f7f8f8",
-      colorText: dark ? "#e7e9e8" : "#242726",
-      colorTextSecondary: dark ? "#b9bfbc" : "#5d6260",
-      colorTextTertiary: dark ? "#888f8b" : "#8c9290",
-      colorBorder: dark ? "#343837" : "#e5e9e7",
-      colorBorderSecondary: dark ? "#2a2e2d" : "#eef1ef",
-      colorFillAlter: dark ? "#252827" : "#f5f7f6",
+      colorPrimary: tokens.brand,
+      colorPrimaryHover: tokens.brandHover,
+      colorLink: tokens.brandHover,
+      colorInfo: tokens.info,
+      colorSuccess: tokens.success,
+      colorWarning: tokens.warning,
+      colorError: tokens.danger,
+      colorBgBase: tokens.bgMain,
+      colorBgContainer: tokens.bgElevated,
+      colorBgElevated: tokens.bgElevated,
+      colorBgLayout: tokens.bgSubtle,
+      colorText: tokens.textPrimary,
+      colorTextSecondary: tokens.textSecondary,
+      colorTextTertiary: tokens.textTertiary,
+      colorTextPlaceholder: tokens.textTertiary,
+      colorBorder: tokens.border,
+      colorBorderSecondary: tokens.borderSubtle,
+      colorFillAlter: tokens.bgMuted,
+      colorFillSecondary: tokens.bgHover,
+      colorFillTertiary: tokens.bgSubtle,
       fontFamily: getFontStack(fontFamily),
-      fontSize: 14,
+      fontSize,
       borderRadius: 11,
       borderRadiusLG: 16,
       borderRadiusSM: 9,
@@ -42,27 +49,27 @@ export function getAntdTheme(
       motionDurationFast: "0.14s",
       motionDurationMid: "0.2s",
       motionDurationSlow: "0.28s",
-      boxShadowSecondary: dark
-        ? "0 18px 48px rgba(0, 0, 0, 0.54), 0 4px 12px rgba(0, 0, 0, 0.22)"
-        : "0 18px 46px rgba(24, 45, 35, 0.14), 0 4px 12px rgba(24, 45, 35, 0.07)",
+      boxShadowSecondary: tokens.shadowMd,
     },
     components: {
       Dropdown: {
         paddingBlock: 6,
       },
       Modal: {
-        contentBg: dark ? "#1f2221" : "#ffffff",
+        contentBg: tokens.bgElevated,
         headerBg: "transparent",
         footerBg: "transparent",
       },
       Segmented: {
-        itemSelectedBg: dark ? "#333836" : "#ffffff",
-        itemSelectedColor: dark ? "#f1f5f3" : "#202422",
-        trackBg: dark ? "#202322" : "#eef1ef",
+        itemSelectedBg: tokens.bgElevated,
+        itemSelectedColor: tokens.textPrimary,
+        trackBg: tokens.bgMuted,
         trackPadding: 4,
       },
       Tooltip: {
         maxWidth: 280,
+        colorBgSpotlight: tokens.bgElevated,
+        colorTextLightSolid: tokens.textPrimary,
       },
     },
   };

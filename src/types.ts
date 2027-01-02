@@ -1,3 +1,5 @@
+import type { CustomTheme } from "./theme/types";
+
 export interface Workspace {
   id: string;
   name: string;
@@ -216,6 +218,7 @@ export interface SnapshotInput {
 
 export type ThemeMode = "light" | "dark" | "system";
 export type FontFamilyId = "rounded" | "pingfang" | "system";
+export type CodeFontFamilyId = "jetbrains" | "cascadia" | "consolas" | "system";
 export type UpdateDownloadSource = "auto" | "github" | "custom";
 export type ModelApiKind =
   | "openai-completions"
@@ -293,8 +296,17 @@ export interface OutboundMcpStatus {
 
 export interface EditorSettings {
   theme: ThemeMode;
-  fontFamily: FontFamilyId;
-  fontSize: number;
+  lightThemeId: string;
+  darkThemeId: string;
+  customThemes: CustomTheme[];
+  uiFontFamily: FontFamilyId;
+  uiFontSize: number;
+  editorFontFamily: FontFamilyId;
+  editorFontSize: number;
+  codeFontFamily: CodeFontFamilyId;
+  codeFontSize: number;
+  agentFontFamily: FontFamilyId;
+  agentFontSize: number;
   lineHeight: number;
   paperWidth: number;
   autoSaveDelay: number;

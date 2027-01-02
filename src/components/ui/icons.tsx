@@ -153,7 +153,10 @@ function toAntdProps({
 
 function createAntdIcon(Component: ComponentType<any>): IconComponent {
   return function AntdAppIcon(props: IconProps) {
-    return <Component {...toAntdProps(props)} />;
+    const className = ["maque-icon maque-antd-icon", props.className]
+      .filter(Boolean)
+      .join(" ");
+    return <Component {...toAntdProps(props)} className={className} />;
   };
 }
 
@@ -162,11 +165,15 @@ type SvgIconComponent = ComponentType<SVGProps<SVGSVGElement>>;
 function createStrokeIcon(Svg: SvgIconComponent): IconComponent {
   return function StrokeAppIcon(props: IconProps) {
     const { style, ...rest } = toAntdProps(props);
+    const className = ["maque-icon maque-stroke-icon", props.className]
+      .filter(Boolean)
+      .join(" ");
     return (
       <AntdIcon
         component={Svg}
         viewBox="0 0 24 24"
         {...rest}
+        className={className}
         style={style}
       />
     );
@@ -175,12 +182,18 @@ function createStrokeIcon(Svg: SvgIconComponent): IconComponent {
 
 function Pin(props: IconProps) {
   const Component = props.fill && props.fill !== "none" ? PushpinFilled : PushpinOutlined;
-  return <Component {...toAntdProps(props)} />;
+  const className = ["maque-icon maque-antd-icon", props.className]
+    .filter(Boolean)
+    .join(" ");
+  return <Component {...toAntdProps(props)} className={className} />;
 }
 
 function Star(props: IconProps) {
   const Component = props.fill && props.fill !== "none" ? StarFilled : StarOutlined;
-  return <Component {...toAntdProps(props)} />;
+  const className = ["maque-icon maque-antd-icon", props.className]
+    .filter(Boolean)
+    .join(" ");
+  return <Component {...toAntdProps(props)} className={className} />;
 }
 
 const AlignJustifySvg: SvgIconComponent = (props) => (

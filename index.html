@@ -6,6 +6,40 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#00b96b" />
     <title>麻雀文档</title>
+    <script>
+      (() => {
+        try {
+          const cache = JSON.parse(
+            window.localStorage.getItem("maque-appearance-cache") || "null",
+          );
+          const root = document.documentElement;
+          if (!cache || !cache.cssVars) return;
+          if (cache.base === "light" || cache.base === "dark") {
+            root.dataset.theme = cache.base;
+            root.style.colorScheme = cache.base;
+          }
+          if (typeof cache.themeId === "string") {
+            root.dataset.themeId = cache.themeId;
+          }
+          if (typeof cache.iconStyle === "string") {
+            root.dataset.iconStyle = cache.iconStyle;
+          }
+          if (typeof cache.brandMark === "string") {
+            root.dataset.brandMark = cache.brandMark;
+          }
+          Object.entries(cache.cssVars).forEach(([name, value]) => {
+            if (typeof value === "string" && name.startsWith("--")) {
+              root.style.setProperty(name, value);
+            }
+          });
+          const background = cache.cssVars["--bg-main"];
+          const meta = document.querySelector('meta[name="theme-color"]');
+          if (background && meta) meta.setAttribute("content", background);
+        } catch (_) {
+          // Appearance cache is optional; persisted settings will be applied after boot.
+        }
+      })();
+    </script>
   </head>
 
   <body>

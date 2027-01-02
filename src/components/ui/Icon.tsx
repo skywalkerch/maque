@@ -252,7 +252,7 @@ export function AppIcon({
   return (
     <Component
       size={size}
-      className={className}
+      className={className ? `app-icon ${className}` : "app-icon"}
       strokeWidth={strokeWidth}
       aria-hidden="true"
     />

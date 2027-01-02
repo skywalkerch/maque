@@ -632,3 +632,9 @@
   - 纠偏：`getArrowBendHandleInfo` 改为始终从曲线取点；若居中文字覆盖中点，则沿曲线避让到最近的无遮挡位置，拖拽时按该点的曲线位置比例换算弯曲量，保持手柄与鼠标 1:1 跟随。`ArrowElement` 新增 `startMarker`/`endMarker`（`none`/`triangle`/`open`/`circle`/`diamond`）与 `lineStyle`（`solid`/`dashed`/`dotted`），统一用于曲线端部切线、线段裁剪、箭头几何、选中高亮与 SVG 导出；箭头样式面板按选中箭头显示线型、起点、终点控件，无选中且箭头工具激活时配置新箭头默认样式，箭头模式下隐藏无用的填充行。
   - 验证：浏览器回归确认带居中文字的曲线箭头手柄位于箭头线上且不与文字重叠，沿法线拖动 40px 手柄同步移动 40px；切换虚线/点线与两端开口箭头/菱形/圆点/无箭头后 SVG 路径、裁剪、`stroke-dasharray` 与选中高亮同步更新；保存后场景 JSON 保留 `startMarker`/`endMarker`/`lineStyle`/`bend`/`labelT`，导出 SVG 含对应属性且不含 `data-live-only`；刷新后样式、激活态与手柄位置保持正确，控制台 0 错误 0 警告。
   - 防复发规则：箭头手柄必须始终从曲线几何取点，禁止按法线平移到曲线外；箭头样式字段必须同时覆盖渲染、命中、包围盒、平移与持久化；端部标记裁剪和箭头方向必须使用曲线端点切线而不是弦方向。
+
+- 2027-01-02：用户要求设置内新增“外观”，支持界面/编辑/代码/Agent 四类字体与字号、浅深两套独立主题、自定义主题与多种预置主题，并在明暗和主题切换时使用 Framer Motion 实现从右上角扩大的圆形揭示动画；随后要求每套主题可以切换品牌徽记与图标风格，并增加粉色系和更多预置主题。
+  - 实现：新增 `src/theme/presets.ts`（14 个原创主题家族 × 浅深共 28 套预置，含“桃夭”粉色系、“玄墨”“海盐”“鸢尾”“琥珀”“赤霞”“苔原”“冰川”等）、`src/theme/runtime.ts`、`src/theme/reveal.ts`、`src/theme/types.ts` 与 `AppearancePanel`；预先将主题 CSS 变量、图标风格与徽记写入启动缓存避免首屏闪烁；主题揭示基于 View Transitions 伪元素保活与 Framer Motion 驱动 `--theme-reveal-radius`，不支持时降级为圆形覆盖层；自定义主题可编辑图标风格（经典/轻描/柔润/双色）与 7 种原创徽记，旧数据与旧 JSON 自动补齐 `classic`/`sparrow` 默认值。
+  - 纠偏：清理旧外观 UI 后 `Overlays.tsx` 残留未使用 `Monitor`/`Moon` 导入导致 `noUnusedLocals` 构建失败；字体选项参数类型过窄引起 `TS2322`，统一为最小 `{ id, label, stack }` 结构；`showToast` 不接受 `"info"` 语气，改为默认语气；`App.css` 末尾残留多余 `}` 导致 lightningcss 报 `Unexpected end of input`；`.theme-emblem` 的通用 `width:100%;height:100%` 与单类选择器同权重且后置，覆盖了 `workspace-logo`、主题缩略图和预览徽记尺寸，移除通用宽高后由各调用处明确尺寸；自定义主题右侧预览在较矮窗口中需要 `max-height` + 内部滚动，并给子项 `flex-shrink:0` 防止预览窗口被压缩裁切。
+  - 验证：`bun run build` 通过；浏览器回归确认 28 套预置主题显示、粉色浅/深主题切换、`--theme-reveal-radius` 从 0% 动画至 150%、主题缩略图与侧栏/收起栏/关于页徽记尺寸正确、自定义主题可切换图标风格与徽记并保存为当前主题、删除自定义主题回退默认主题，控制台无错误。
+  - 防复发规则：主题扩展字段（图标风格、品牌徽记）必须在类型、预置、旧数据解析、导入导出、启动缓存、运行时数据属性和 UI 编辑入口成对更新；图标风格用可继承的 CSS 自定义属性或明确的 SVG 选择器实现，不能把 `fill` 直接写在包含 AntD 图标的包装 span 上；共用组件基类不得在样式表末尾覆盖调用方的同权重尺寸。

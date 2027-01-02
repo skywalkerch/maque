@@ -42,6 +42,7 @@ import { requestEmbedEditor, requestDrawingEditor } from "./bridge";
 import { getEmbedDomain, resolveEmbed } from "./embed";
 import { renderMermaidSvg } from "./mermaid";
 import { useResolvedTheme } from "./theme";
+import { useActiveThemePalette } from "../theme/runtime";
 import { openExternalUrl, saveTextFile } from "../lib/desktop";
 import {
   cn,
@@ -316,7 +317,7 @@ export function DiagramNodeView({ node, updateAttributes, editor }: NodeViewProp
         : firstLine.startsWith("gantt")
           ? "甘特图"
         : "文本绘图";
-  const theme = useResolvedTheme();
+  const palette = useActiveThemePalette();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(code);
   const [svg, setSvg] = useState("");
@@ -332,7 +333,7 @@ export function DiagramNodeView({ node, updateAttributes, editor }: NodeViewProp
     let cancelled = false;
     setLoading(true);
     setError("");
-    renderMermaidSvg(code, theme)
+    renderMermaidSvg(code)
       .then((rendered) => {
         if (cancelled) return;
         setSvg(rendered);
@@ -347,7 +348,7 @@ export function DiagramNodeView({ node, updateAttributes, editor }: NodeViewProp
     return () => {
       cancelled = true;
     };
-  }, [code, theme, editing]);
+  }, [code, palette, editing]);
 
   const commit = () => {
     const next = draft.trim();

@@ -91,6 +91,7 @@ import {
   makeExcerpt,
 } from "../../lib/utils";
 import { useAppStore } from "../../store/useAppStore";
+import { getFontStack } from "../../theme/appearance";
 import type {
   DocumentDetail,
   OutlineItem,
@@ -1169,7 +1170,8 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
   };
 
   const pageStyle = {
-    "--editor-font-size": `${settings.fontSize}px`,
+    "--editor-font-family": getFontStack(settings.editorFontFamily),
+    "--editor-font-size": `${settings.editorFontSize}px`,
     "--editor-line-height": String(settings.lineHeight),
     "--paper-width": `${settings.paperWidth}px`,
   } as CSSProperties;
@@ -1246,7 +1248,7 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
           <>
             <EditorToolbar
               editor={editor}
-              defaultFontSize={`${settings.fontSize}px`}
+              defaultFontSize={`${settings.editorFontSize}px`}
               onInsertImage={() => void handleInsertImage()}
               onInsertLink={openLinkDialog}
               onInsertEmbed={() =>

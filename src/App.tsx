@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
@@ -27,10 +27,14 @@ import { UpdateDialog } from "./components/UpdateDialog";
 import { AgentChatDock } from "./components/agent/AgentChatDock";
 import { McpHost } from "./components/agent/McpHost";
 import { getAntdTheme } from "./theme/antdTheme";
+import { resolveThemePalette } from "./theme/presets";
+import { applyAppearanceToDocument } from "./theme/runtime";
+import type { ThemeBase } from "./theme/types";
 import { ViewReadyContext } from "./lib/viewTransition";
 import { pageVariants, toastVariants } from "./lib/motion";
 import { AGENT_CHAT_TOGGLE_EVENT } from "./lib/agent/events";
 import { listSelectableModels } from "./lib/agent/providers";
+import { ThemeEmblem } from "./components/ui/ThemeEmblem";
 import {
   matchesBinding,
   resolveShortcuts,
@@ -150,9 +154,61 @@ function App() {
     (state) => state.initializationError,
   );
   const theme = useAppStore((state) => state.settings.theme);
-  const fontFamily = useAppStore((state) => state.settings.fontFamily);
-  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">(() =>
-    resolveTheme(theme),
+  const lightThemeId = useAppStore((state) => state.settings.lightThemeId);
+  const darkThemeId = useAppStore((state) => state.settings.darkThemeId);
+  const customThemes = useAppStore((state) => state.settings.customThemes);
+  const uiFontFamily = useAppStore((state) => state.settings.uiFontFamily);
+  const uiFontSize = useAppStore((state) => state.settings.uiFontSize);
+  const editorFontFamily = useAppStore(
+    (state) => state.settings.editorFontFamily,
+  );
+  const editorFontSize = useAppStore(
+    (state) => state.settings.editorFontSize,
+  );
+  const codeFontFamily = useAppStore(
+    (state) => state.settings.codeFontFamily,
+  );
+  const codeFontSize = useAppStore((state) => state.settings.codeFontSize);
+  const agentFontFamily = useAppStore(
+    (state) => state.settings.agentFontFamily,
+  );
+  const agentFontSize = useAppStore((state) => state.settings.agentFontSize);
+  const [resolvedTheme, setResolvedTheme] = useState<ThemeBase>(() => {
+    const cached = document.documentElement.dataset.theme;
+    if (cached === "dark" || cached === "light") return cached;
+    return resolveTheme(theme);
+  });
+  const palette = useMemo(
+    () =>
+      resolveThemePalette(
+        resolvedTheme,
+        lightThemeId,
+        darkThemeId,
+        customThemes,
+      ),
+    [customThemes, darkThemeId, lightThemeId, resolvedTheme],
+  );
+  const appearanceFonts = useMemo(
+    () => ({
+      uiFontFamily,
+      uiFontSize,
+      editorFontFamily,
+      editorFontSize,
+      codeFontFamily,
+      codeFontSize,
+      agentFontFamily,
+      agentFontSize,
+    }),
+    [
+      agentFontFamily,
+      agentFontSize,
+      codeFontFamily,
+      codeFontSize,
+      editorFontFamily,
+      editorFontSize,
+      uiFontFamily,
+      uiFontSize,
+    ],
   );
 
   useEffect(() => {
@@ -205,19 +261,19 @@ function App() {
   }, [initialized, initializationError]);
 
   useEffect(() => {
-    const applyTheme = () => {
-      const resolved = resolveTheme(theme);
-      document.documentElement.dataset.theme = resolved;
-      document.documentElement.style.colorScheme = resolved;
-      document.documentElement.dataset.font = fontFamily;
-      setResolvedTheme(resolved);
-    };
-    applyTheme();
+    if (!initialized) return;
+    const applyThemeMode = () => setResolvedTheme(resolveTheme(theme));
+    applyThemeMode();
     if (theme !== "system") return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
-    media.addEventListener("change", applyTheme);
-    return () => media.removeEventListener("change", applyTheme);
-  }, [fontFamily, theme]);
+    media.addEventListener("change", applyThemeMode);
+    return () => media.removeEventListener("change", applyThemeMode);
+  }, [initialized, theme]);
+
+  useLayoutEffect(() => {
+    if (!initialized) return;
+    applyAppearanceToDocument(palette, appearanceFonts);
+  }, [appearanceFonts, initialized, palette]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -352,7 +408,7 @@ function App() {
   if (initializing || !initialized) {
     content = (
       <div className="app-loading">
-        <img src="/maque.svg" alt="" />
+        <ThemeEmblem className="app-loading-emblem" />
         <div>
           <strong>麻雀文档</strong>
           <span>
@@ -389,7 +445,7 @@ function App() {
   return (
     <ConfigProvider
       locale={zhCN}
-      theme={getAntdTheme(resolvedTheme, fontFamily)}
+      theme={getAntdTheme(palette, uiFontFamily, uiFontSize)}
     >
       <MotionConfig reducedMotion="user">{content}</MotionConfig>
     </ConfigProvider>

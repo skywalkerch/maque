@@ -23,6 +23,7 @@ import { useAppStore } from "../store/useAppStore";
 import type { DocumentSummary } from "../types";
 import { cn } from "../lib/utils";
 import { AppIcon } from "./ui/Icon";
+import { ThemeEmblem } from "./ui/ThemeEmblem";
 
 function MiniRailContent() {
   const setSidebarCollapsed = useAppStore((state) => state.setSidebarCollapsed);
@@ -32,7 +33,7 @@ function MiniRailContent() {
   return (
     <div className="sidebar-rail-inner">
       <div className="rail-logo" title="麻雀文档">
-        <img src="/maque.svg" alt="" />
+        <ThemeEmblem />
       </div>
       <button
         type="button"
@@ -296,7 +297,7 @@ export function Sidebar() {
           >
       <div className="sidebar-top">
         <div className="workspace-identity">
-          <img src="/maque.svg" alt="" className="workspace-logo" />
+          <ThemeEmblem className="workspace-logo" />
           <div>
             <strong>{workspace?.name || "麻雀工作台"}</strong>
             <span>本地离线知识库</span>
