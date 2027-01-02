@@ -7,10 +7,17 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import DOMPurify from "dompurify";
 import katex from "katex";
-import { Select } from "antd";
+import { Popover, Select } from "antd";
+import EmojiPickerReact, {
+  EmojiStyle,
+  type EmojiClickData,
+} from "emoji-picker-react";
+import zhEmojiData from "emoji-picker-react/data/emojis-zh";
 import {
   NodeViewContent,
   NodeViewWrapper,
@@ -18,6 +25,7 @@ import {
 } from "@tiptap/react";
 import {
   ArrowUpRight,
+  BookOpen,
   Check,
   CircleHelp,
   Download,
@@ -26,6 +34,8 @@ import {
   Film,
   Globe2,
   GripVertical,
+  Hash,
+  Link2,
   LoaderCircle,
   Maximize2,
   Music2,
@@ -33,6 +43,7 @@ import {
   Pin,
   Play,
   RefreshCw,
+  Smile,
   StickyNote,
   Table2,
   Trash2,
@@ -52,7 +63,22 @@ import {
   makeExcerpt,
 } from "../lib/utils";
 import { useAppStore } from "../store/useAppStore";
-import { markdownToPlainText } from "../lib/markdown";
+import { api } from "../lib/api";
+import {
+  markdownToHtml,
+  markdownToPlainText,
+  sanitizeEditorHtml,
+} from "../lib/markdown";
+import {
+  extractHtmlSection,
+  resolveWikiDocument,
+  splitWikiTarget,
+} from "../lib/wiki";
+import {
+  MAX_BLOCK_EMOJIS,
+  parseBlockEmojis,
+  addBlockEmoji,
+} from "../lib/emojiRow";
 import type { DrawingCanvasResult } from "./DrawingCanvas";
 
 const InlineDrawingCanvas = lazy(() => import("./DrawingCanvas"));
@@ -68,10 +94,20 @@ const CALLOUT_OPTIONS = [
 export function CalloutNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const type = String(node.attrs.type ?? "info");
   const emoji = String(node.attrs.emoji ?? "💡");
+  const storedTitle = String(node.attrs.title ?? "");
+  const [title, setTitle] = useState(storedTitle);
   const currentIndex = Math.max(
     0,
     CALLOUT_OPTIONS.findIndex((option) => option.value === type),
   );
+  useEffect(() => {
+    setTitle(storedTitle);
+  }, [storedTitle]);
+  const commitTitle = () => {
+    const next = title.trim();
+    setTitle(next);
+    if (next !== storedTitle) updateAttributes({ title: next });
+  };
   const cycleEmoji = () => {
     const current = CALLOUT_OPTIONS.findIndex((option) => option.emoji === emoji);
     const next =
@@ -112,8 +148,810 @@ export function CalloutNodeView({ node, updateAttributes, editor }: NodeViewProp
           }}
           aria-label="提示块类型"
         />
+        <input
+          className="callout-title-input"
+          value={title}
+          placeholder="标题（可选）"
+          aria-label="提示块标题"
+          onChange={(event) => setTitle(event.target.value)}
+          onBlur={commitTitle}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commitTitle();
+              event.currentTarget.blur();
+              editor.commands.focus();
+            }
+          }}
+        />
       </div>
       <NodeViewContent className="callout-content" />
+    </NodeViewWrapper>
+  );
+}
+
+function normalizeHeadingForMatch(value: string) {
+  return value.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+async function revealWikiHeading(heading: string) {
+  const wanted = normalizeHeadingForMatch(heading);
+  if (!wanted) return;
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const root =
+      document.querySelector<HTMLElement>(".document-view") ?? document.body;
+    const target = Array.from(
+      root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6"),
+    ).find(
+      (element) =>
+        normalizeHeadingForMatch(element.textContent ?? "") === wanted,
+    );
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.classList.add("wiki-heading-focus");
+      window.setTimeout(() => target.classList.remove("wiki-heading-focus"), 1400);
+      return;
+    }
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
+  }
+}
+
+export function WikiLinkNodeView({
+  node,
+  updateAttributes,
+  selected,
+}: NodeViewProps) {
+  const target = String(node.attrs.target ?? "");
+  const label = String(node.attrs.label ?? "");
+  const targetId = String(node.attrs.targetId ?? "");
+  const targetTitle = String(node.attrs.targetTitle ?? "");
+  const embed = Boolean(node.attrs.embed);
+  const documents = useAppStore((state) => state.documents);
+  const currentDocId = useAppStore((state) => state.document?.id ?? null);
+  const currentDocTitle = useAppStore((state) => state.document?.title ?? "");
+  const openDocument = useAppStore((state) => state.openDocument);
+  const showToast = useAppStore((state) => state.showToast);
+  const { title: targetName, heading } = useMemo(
+    () => splitWikiTarget(target),
+    [target],
+  );
+  const resolved = useMemo(
+    () =>
+      resolveWikiDocument(
+        documents,
+        target,
+        currentDocId,
+        currentDocTitle,
+        targetId,
+      ),
+    [currentDocId, currentDocTitle, documents, target, targetId],
+  );
+
+  useEffect(() => {
+    const nextId = resolved?.id ?? "";
+    const nextTitle = resolved?.title ?? "";
+    if (nextId !== targetId || nextTitle !== targetTitle) {
+      updateAttributes({ targetId: nextId, targetTitle: nextTitle });
+    }
+  }, [resolved?.id, resolved?.title, targetId, targetTitle, updateAttributes]);
+
+  const displayText =
+    label ||
+    (heading && !targetName
+      ? heading
+      : resolved?.title || targetTitle || targetName || target || "未命名文档");
+  const headingSuffix =
+    heading && (label || Boolean(targetName)) ? heading : "";
+  const missing = !resolved;
+
+  const openTarget = async (event: ReactMouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!resolved) {
+      showToast(`未找到文档「${targetName || target}」`, "error");
+      return;
+    }
+    await openDocument(resolved.id);
+    if (heading) await revealWikiHeading(heading);
+  };
+
+  return (
+    <NodeViewWrapper
+      as="span"
+      className={cn(
+        "wiki-link-node",
+        embed && "is-embed",
+        missing && "is-missing",
+        selected && "is-selected",
+      )}
+      contentEditable={false}
+      data-type="wiki-link"
+      data-doc-id={resolved?.id ?? ""}
+      data-doc-title={resolved?.title ?? ""}
+      data-target={target}
+      data-label={label}
+      title={
+        missing
+          ? `未找到文档：${targetName || target}`
+          : embed
+            ? "嵌入的文档引用"
+            : "打开文档"
+      }
+      onMouseDown={(event: ReactMouseEvent) => event.preventDefault()}
+      onClick={(event: ReactMouseEvent) => void openTarget(event)}
+    >
+      {embed ? (
+        <BookOpen size={12} aria-hidden="true" />
+      ) : (
+        <Link2 size={12} aria-hidden="true" />
+      )}
+      <span>{displayText}</span>
+      {headingSuffix && (
+        <span className="wiki-link-heading">#{headingSuffix}</span>
+      )}
+    </NodeViewWrapper>
+  );
+}
+
+export function WikiEmbedNodeView({
+  node,
+  updateAttributes,
+  deleteNode,
+  selected,
+}: NodeViewProps) {
+  const target = String(node.attrs.target ?? "");
+  const label = String(node.attrs.label ?? "");
+  const targetId = String(node.attrs.targetId ?? "");
+  const targetTitle = String(node.attrs.targetTitle ?? "");
+  const kind = node.attrs.kind === "image" ? "image" : "doc";
+  const src = String(node.attrs.src ?? "") || (kind === "image" ? target : "");
+  const width = Number(node.attrs.width) || 0;
+  const height = Number(node.attrs.height) || 0;
+  const documents = useAppStore((state) => state.documents);
+  const currentDocId = useAppStore((state) => state.document?.id ?? null);
+  const currentDocTitle = useAppStore((state) => state.document?.title ?? "");
+  const openDocument = useAppStore((state) => state.openDocument);
+  const showToast = useAppStore((state) => state.showToast);
+  const { title: targetName, heading } = useMemo(
+    () => splitWikiTarget(target),
+    [target],
+  );
+  const resolved = useMemo(
+    () =>
+      kind === "doc"
+        ? resolveWikiDocument(
+            documents,
+            target,
+            currentDocId,
+            currentDocTitle,
+            targetId,
+          )
+        : null,
+    [currentDocId, currentDocTitle, documents, kind, target, targetId],
+  );
+  const [preview, setPreview] = useState({
+    loading: kind === "doc",
+    html: "",
+    missingHeading: false,
+    error: "",
+  });
+
+  useEffect(() => {
+    if (kind !== "doc") return;
+    const nextId = resolved?.id ?? "";
+    const nextTitle = resolved?.title ?? "";
+    if (nextId !== targetId || nextTitle !== targetTitle) {
+      updateAttributes({ targetId: nextId, targetTitle: nextTitle });
+    }
+  }, [kind, resolved?.id, resolved?.title, targetId, targetTitle, updateAttributes]);
+
+  useEffect(() => {
+    if (kind !== "doc" || !resolved?.id) {
+      setPreview({
+        loading: false,
+        html: "",
+        missingHeading: false,
+        error: resolved ? "" : "未找到要嵌入的文档",
+      });
+      return;
+    }
+    let cancelled = false;
+    setPreview({
+      loading: true,
+      html: "",
+      missingHeading: false,
+      error: "",
+    });
+    api
+      .getDocument(resolved.id)
+      .then((doc) => {
+        if (cancelled) return;
+        const fullHtml =
+          doc.contentHtml?.trim() ||
+          (doc.contentMarkdown?.trim()
+            ? markdownToHtml(doc.contentMarkdown)
+            : "");
+        let html = fullHtml;
+        let missingHeading = false;
+        if (heading) {
+          const section = extractHtmlSection(fullHtml, heading);
+          if (section) {
+            html = section;
+          } else {
+            html = "";
+            missingHeading = true;
+          }
+        }
+        setPreview({
+          loading: false,
+          html: html ? sanitizeEditorHtml(html) : "",
+          missingHeading,
+          error: "",
+        });
+      })
+      .catch((reason: unknown) => {
+        if (cancelled) return;
+        setPreview({
+          loading: false,
+          html: "",
+          missingHeading: false,
+          error: reason instanceof Error ? reason.message : "读取文档失败",
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [heading, kind, resolved?.id]);
+
+  const openTarget = async () => {
+    if (!resolved) {
+      showToast(`未找到文档「${targetName || target}」`, "error");
+      return;
+    }
+    await openDocument(resolved.id);
+    if (heading) await revealWikiHeading(heading);
+  };
+
+  if (kind === "image") {
+    return (
+      <NodeViewWrapper
+        className={cn("wiki-embed-node", "is-image", selected && "is-selected")}
+        contentEditable={false}
+        data-type="wiki-embed"
+        data-target={target}
+        data-label={label}
+        data-kind="image"
+        data-src={src}
+      >
+        {src ? (
+          <img
+            src={src}
+            alt=""
+            width={width > 0 ? width : undefined}
+            height={height > 0 ? height : undefined}
+            style={{
+              width: width > 0 ? `${width}px` : undefined,
+              height: height > 0 ? `${height}px` : undefined,
+              maxWidth: "100%",
+            }}
+          />
+        ) : (
+          <div className="wiki-embed-empty">图片地址为空</div>
+        )}
+        <button
+          type="button"
+          className="wiki-embed-remove"
+          onClick={() => deleteNode?.()}
+          title="移除图片嵌入"
+          aria-label="移除图片嵌入"
+        >
+          <Trash2 size={13} />
+        </button>
+      </NodeViewWrapper>
+    );
+  }
+
+  return (
+    <NodeViewWrapper
+      className={cn(
+        "wiki-embed-node",
+        "is-doc",
+        !resolved && "is-missing",
+        selected && "is-selected",
+      )}
+      contentEditable={false}
+      data-type="wiki-embed"
+      data-doc-id={resolved?.id ?? ""}
+      data-doc-title={resolved?.title ?? ""}
+      data-target={target}
+      data-label={label}
+      data-kind="doc"
+    >
+      <div className="wiki-embed-head">
+        <span className="wiki-embed-label">
+          <BookOpen size={13} />
+          嵌入文档
+          {label ? ` · ${label}` : ""}
+        </span>
+        <div className="wiki-embed-actions">
+          <button
+            type="button"
+            onClick={() => void openTarget()}
+            disabled={!resolved}
+          >
+            <ArrowUpRight size={13} />
+            打开
+          </button>
+          <button
+            type="button"
+            className="danger"
+            onClick={() => deleteNode?.()}
+            title="移除文档嵌入"
+          >
+            <Trash2 size={13} />
+          </button>
+        </div>
+      </div>
+      <button
+        type="button"
+        className="wiki-embed-title"
+        onClick={() => void openTarget()}
+        disabled={!resolved}
+      >
+        <FileText size={17} />
+        <strong>
+          {resolved?.title ||
+            targetTitle ||
+            targetName ||
+            target ||
+            (target.startsWith("#") ? currentDocTitle : "") ||
+            "未命名文档"}
+        </strong>
+        {heading && <span>#{heading}</span>}
+      </button>
+      <div className="wiki-embed-preview">
+        {preview.loading && (
+          <div className="wiki-embed-state">
+            <LoaderCircle size={16} className="spin" />
+            正在读取嵌入内容…
+          </div>
+        )}
+        {!preview.loading && preview.missingHeading && (
+          <div className="wiki-embed-state">
+            <Hash size={15} />
+            未找到标题「{heading}」
+          </div>
+        )}
+        {!preview.loading && preview.error && (
+          <div className="wiki-embed-state is-error">{preview.error}</div>
+        )}
+        {!preview.loading && !preview.error && preview.html && (
+          <div
+            className="wiki-embed-content"
+            dangerouslySetInnerHTML={{ __html: preview.html }}
+          />
+        )}
+        {!preview.loading &&
+          !preview.missingHeading &&
+          !preview.error &&
+          !preview.html &&
+          resolved && <div className="wiki-embed-state">这篇文档暂无内容</div>}
+      </div>
+    </NodeViewWrapper>
+  );
+}
+
+function findFootnoteDefinition(footnoteId: string) {
+  const roots: ParentNode[] = [];
+  const editorRoot = document.querySelector<HTMLElement>(".tiptap-editor");
+  if (editorRoot) roots.push(editorRoot);
+  roots.push(document);
+  for (const root of roots) {
+    const definitions = Array.from(
+      root.querySelectorAll<HTMLElement>('[data-type="footnote-def"]'),
+    );
+    const match = definitions.find((element) => {
+      const raw = element.getAttribute("data-footnote-id") ?? "";
+      try {
+        return decodeURIComponent(raw) === footnoteId;
+      } catch {
+        return raw === footnoteId;
+      }
+    });
+    if (match) return match;
+  }
+  return null;
+}
+
+export function FootnoteRefNodeView({
+  node,
+  selected,
+}: NodeViewProps) {
+  const footnoteId = String(node.attrs.footnoteId ?? "");
+  const jumpToDefinition = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const definition = findFootnoteDefinition(footnoteId);
+    if (!definition) return;
+    definition.scrollIntoView({ behavior: "smooth", block: "center" });
+    definition.classList.add("footnote-highlight");
+    window.setTimeout(
+      () => definition.classList.remove("footnote-highlight"),
+      1400,
+    );
+  };
+  return (
+    <NodeViewWrapper
+      as="span"
+      className={cn("footnote-ref-node", selected && "is-selected")}
+      contentEditable={false}
+      data-type="footnote-ref"
+      data-footnote-id={footnoteId}
+      role="link"
+      tabIndex={0}
+      title={`查看脚注 ${footnoteId}`}
+      onMouseDown={(event: ReactMouseEvent) => event.preventDefault()}
+      onClick={jumpToDefinition}
+    >
+      [{footnoteId}]
+    </NodeViewWrapper>
+  );
+}
+
+export function FootnoteDefNodeView({
+  node,
+  deleteNode,
+  selected,
+}: NodeViewProps) {
+  const footnoteId = String(node.attrs.footnoteId ?? "");
+  return (
+    <NodeViewWrapper
+      className={cn("footnote-def-node", selected && "is-selected")}
+      data-type="footnote-def"
+      data-footnote-id={footnoteId}
+    >
+      <div className="footnote-def-head" contentEditable={false}>
+        <span className="footnote-def-label">脚注 [^{footnoteId}]</span>
+        <button
+          type="button"
+          className="footnote-def-remove"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => deleteNode?.()}
+          title="移除脚注"
+          aria-label="移除脚注"
+        >
+          <Trash2 size={13} />
+        </button>
+      </div>
+      <NodeViewContent className="footnote-def-content" />
+    </NodeViewWrapper>
+  );
+}
+
+type ResizeCorner = "nw" | "ne" | "sw" | "se";
+
+interface ImageResizeDrag {
+  startX: number;
+  startY: number;
+  startWidth: number;
+  startHeight: number;
+  currentWidth: number;
+  currentHeight: number;
+  corner: ResizeCorner;
+}
+
+function clampImageDimension(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
+
+export function ImageNodeView({
+  node,
+  updateAttributes,
+  selected,
+  editor,
+  getPos,
+}: NodeViewProps) {
+  const src = String(node.attrs.src ?? "");
+  const alt = String(node.attrs.alt ?? "");
+  const title = String(node.attrs.title ?? "");
+  const align =
+    node.attrs.textAlign === "center" || node.attrs.textAlign === "right"
+      ? String(node.attrs.textAlign)
+      : "left";
+  const storedWidth = Number(node.attrs.width) || 0;
+  const storedHeight = Number(node.attrs.height) || 0;
+  const [preview, setPreview] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const dragRef = useRef<ImageResizeDrag | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleMove = (event: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      event.preventDefault();
+      const horizontal =
+        (event.clientX - drag.startX) *
+        (drag.corner === "nw" || drag.corner === "sw" ? -1 : 1);
+      const vertical =
+        (event.clientY - drag.startY) *
+        (drag.corner === "nw" || drag.corner === "ne" ? -1 : 1);
+      let nextWidth = drag.startWidth + horizontal;
+      let nextHeight = drag.startHeight + vertical;
+      if (!event.shiftKey) {
+        const ratio = drag.startWidth / Math.max(1, drag.startHeight);
+        const relativeX = Math.abs(horizontal) / Math.max(1, drag.startWidth);
+        const relativeY = Math.abs(vertical) / Math.max(1, drag.startHeight);
+        if (relativeX >= relativeY) {
+          nextHeight = nextWidth / Math.max(0.01, ratio);
+        } else {
+          nextWidth = nextHeight * ratio;
+        }
+      }
+      nextWidth = clampImageDimension(nextWidth, 48, 2400);
+      nextHeight = clampImageDimension(nextHeight, 36, 2400);
+      drag.currentWidth = nextWidth;
+      drag.currentHeight = nextHeight;
+      setPreview({ width: nextWidth, height: nextHeight });
+    };
+    const finish = () => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      dragRef.current = null;
+      setResizing(false);
+      setPreview(null);
+      const width = Math.round(drag.currentWidth);
+      const height = Math.round(drag.currentHeight);
+      if (
+        width !== Math.round(drag.startWidth) ||
+        height !== Math.round(drag.startHeight)
+      ) {
+        updateAttributes({ width, height });
+      }
+    };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+    return () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+    };
+  }, [updateAttributes]);
+
+  const selectSelf = () => {
+    const pos = getPos();
+    if (typeof pos === "number") {
+      editor.chain().focus().setNodeSelection(pos).run();
+    }
+  };
+
+  const startResize = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    corner: ResizeCorner,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = frameRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    selectSelf();
+    const startWidth =
+      rect.width || (storedWidth > 0 ? storedWidth : 360);
+    const startHeight =
+      rect.height ||
+      (storedHeight > 0
+        ? storedHeight
+        : storedWidth > 0
+          ? storedWidth * 0.62
+          : 220);
+    dragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      startWidth,
+      startHeight,
+      currentWidth: startWidth,
+      currentHeight: startHeight,
+      corner,
+    };
+    setResizing(true);
+    setPreview({ width: startWidth, height: startHeight });
+  };
+
+  const displayWidth = preview?.width ?? (storedWidth > 0 ? storedWidth : null);
+  const displayHeight =
+    preview?.height ?? (storedHeight > 0 ? storedHeight : null);
+  const fixedHeight = resizing || (storedWidth > 0 && storedHeight > 0);
+
+  return (
+    <NodeViewWrapper
+      as="figure"
+      className={cn(
+        "image-node",
+        selected && "is-selected",
+        resizing && "is-resizing",
+      )}
+      contentEditable={false}
+      data-type="image"
+      data-align={align}
+      style={{ textAlign: align }}
+    >
+      <div
+        ref={frameRef}
+        className="image-node-frame"
+        onMouseDown={(event: ReactMouseEvent) => {
+          if (event.button !== 0) return;
+          if (
+            event.target instanceof Element &&
+            event.target.closest(".image-resize-handle")
+          ) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          selectSelf();
+        }}
+        style={{
+          width: displayWidth ? `${displayWidth}px` : undefined,
+        }}
+      >
+        <img
+          src={src}
+          alt={alt}
+          title={title || undefined}
+          draggable={false}
+          style={{
+            height:
+              displayHeight && fixedHeight ? `${displayHeight}px` : "auto",
+          }}
+        />
+        {selected &&
+          (["nw", "ne", "sw", "se"] as ResizeCorner[]).map((corner) => (
+            <button
+              key={corner}
+              type="button"
+              className={cn("image-resize-handle", `is-${corner}`)}
+              aria-label="拖动调整图片大小"
+              title="拖动调整大小，按住 Shift 可自由比例"
+              onPointerDown={(event) => startResize(event, corner)}
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+            />
+          ))}
+        <span className="image-node-size-label" aria-hidden="true">
+          {Math.round(displayWidth ?? 0)} × {Math.round(displayHeight ?? 0)}
+        </span>
+      </div>
+    </NodeViewWrapper>
+  );
+}
+
+export function EmojiRowNodeView({
+  node,
+  updateAttributes,
+  deleteNode,
+  selected,
+}: NodeViewProps) {
+  const emojis = useMemo(
+    () => parseBlockEmojis(node.attrs.emojis),
+    [node.attrs.emojis],
+  );
+  const [open, setOpen] = useState(false);
+  const theme = useResolvedTheme();
+  const showToast = useAppStore((state) => state.showToast);
+
+  const applyEmojis = (next: string[]) => {
+    if (!next.length) {
+      deleteNode?.();
+      return;
+    }
+    updateAttributes({ emojis: JSON.stringify(next) });
+  };
+
+  const handleEmojiClick = (emojiData: EmojiClickData) => {
+    const result = addBlockEmoji(emojis, emojiData.emoji);
+    if (result.limited) {
+      showToast(`每行最多添加 ${MAX_BLOCK_EMOJIS} 个表情`, "default");
+      return;
+    }
+    if (result.duplicate) {
+      showToast("这个表情已经添加过了", "default");
+      return;
+    }
+    if (result.changed) applyEmojis(result.emojis);
+  };
+
+  return (
+    <NodeViewWrapper
+      className={cn(
+        "block-emoji-row",
+        selected && "is-selected",
+        !emojis.length && "is-empty",
+      )}
+      contentEditable={false}
+      data-type="emoji-row"
+      data-emojis={JSON.stringify(emojis)}
+    >
+      <div className="block-emoji-row-inner">
+        {emojis.map((emoji) => (
+          <span className="block-emoji-chip" key={emoji}>
+            <span>{emoji}</span>
+            <button
+              type="button"
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                applyEmojis(emojis.filter((item) => item !== emoji));
+              }}
+              aria-label={`移除表情 ${emoji}`}
+              title="移除"
+            >
+              <X size={10} />
+            </button>
+          </span>
+        ))}
+        <Popover
+          open={open}
+          onOpenChange={setOpen}
+          trigger="click"
+          placement="bottomLeft"
+          arrow={false}
+          rootClassName="block-emoji-popover-root"
+          content={
+            <div
+              className="block-emoji-picker-panel"
+              onMouseDown={(event) => event.stopPropagation()}
+            >
+              <EmojiPickerReact
+                className="maque-emoji-picker"
+                emojiData={zhEmojiData}
+                colorScheme={theme}
+                emojiStyle={EmojiStyle.NATIVE}
+                width={320}
+                height={350}
+                previewConfig={{ showPreview: false }}
+                lazyLoadEmojis={false}
+                labels={{
+                  searchPlaceholder: "搜索表情，例如：开心、点赞",
+                  searchLabel: "搜索表情",
+                  categoryNavigation: "表情分类",
+                }}
+                onEmojiClick={handleEmojiClick}
+              />
+            </div>
+          }
+        >
+          <button
+            type="button"
+            className="block-emoji-add"
+            onMouseDown={(event) => event.stopPropagation()}
+            title="添加表情"
+          >
+            <Smile size={14} />
+            <span>{emojis.length ? "添加" : "添加表情"}</span>
+          </button>
+        </Popover>
+        {!emojis.length && (
+          <span className="block-emoji-empty-hint">为上方内容添加表情</span>
+        )}
+        <button
+          type="button"
+          className="block-emoji-row-remove"
+          onMouseDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            deleteNode?.();
+          }}
+          title="移除表情行"
+          aria-label="移除表情行"
+        >
+          <X size={12} />
+        </button>
+      </div>
     </NodeViewWrapper>
   );
 }

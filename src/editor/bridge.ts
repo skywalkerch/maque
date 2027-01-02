@@ -117,6 +117,37 @@ export type AgentBlockSpec =
       title: string;
       scene: string;
     }
+  | {
+      type: "stickers" | "stickerBoard";
+      stickers?: Array<{
+        text?: string;
+        emoji?: string;
+        emojis?: string[];
+        color?:
+          | "sun"
+          | "rose"
+          | "sky"
+          | "mint"
+          | "lilac"
+          | "paper"
+          | "coral"
+          | "sage"
+          | "cocoa";
+        pattern?:
+          | "classic"
+          | "dotted"
+          | "striped"
+          | "checker"
+          | "notebook"
+          | "grid"
+          | "tape"
+          | "confetti"
+          | "stars"
+          | "hearts"
+          | "stitched"
+          | "waves";
+      }>;
+    }
   | { type: "divider" };
 
 export interface DocumentAgentBridge {

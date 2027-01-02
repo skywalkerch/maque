@@ -16,6 +16,12 @@ import { Extension, InputRule } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
+import {
+  Table,
+  TableCell,
+  TableHeader,
+  TableRow,
+} from "@tiptap/extension-table";
 import Placeholder from "@tiptap/extension-placeholder";
 import Highlight from "@tiptap/extension-highlight";
 import {
@@ -37,7 +43,22 @@ import {
   markdownToPlainText,
 } from "../../lib/markdown";
 import { cn } from "../../lib/utils";
-import { MarkdownPaste } from "../../editor/extensions";
+import {
+  Callout,
+  DetailsBlock,
+  EmojiRow,
+  FootnoteDef,
+  FootnoteRef,
+  MarkdownPaste,
+  Math,
+  MathBlock,
+  MathInline,
+  SizedImage,
+  Subscript,
+  Superscript,
+  WikiEmbed,
+  WikiLink,
+} from "../../editor/extensions";
 import { MarkdownInlineRules } from "../../editor/markdownInline";
 import { MultiTabCodeBlock, codeLowlight } from "../../editor/codeBlock";
 
@@ -74,6 +95,10 @@ const MEMO_EDITOR_EXTENSIONS = [
   }),
   TaskList,
   TaskItem.configure({ nested: true }),
+  Table.configure({ resizable: true }),
+  TableRow,
+  TableHeader,
+  TableCell,
   Placeholder.configure({
     placeholder:
       "记下此刻的想法… 可直接输入 Markdown：**加粗**、- 列表、> 引用、``` 代码块",
@@ -81,6 +106,19 @@ const MEMO_EDITOR_EXTENSIONS = [
   MultiTabCodeBlock.configure({ lowlight: codeLowlight }),
   MarkdownPaste,
   Highlight.configure({ multicolor: true }),
+  SizedImage,
+  Callout,
+  DetailsBlock,
+  EmojiRow,
+  Math,
+  MathBlock,
+  MathInline,
+  WikiLink,
+  WikiEmbed,
+  FootnoteRef,
+  FootnoteDef,
+  Superscript,
+  Subscript,
   MarkdownInlineRules,
   TaskListInputRule,
 ];

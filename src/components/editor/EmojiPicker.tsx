@@ -38,10 +38,14 @@ export function EmojiPicker({
   editor,
   open,
   onClose,
+  onSelect,
+  anchor,
 }: {
   editor: Editor;
   open: boolean;
   onClose: (refocusEditor?: boolean) => void;
+  onSelect?: (emoji: string) => void;
+  anchor?: { left: number; top: number; bottom: number };
 }) {
   const [position, setPosition] = useState({
     left: 24,
@@ -58,16 +62,18 @@ export function EmojiPicker({
     const panelHeight = panel?.offsetHeight || PANEL_HEIGHT;
     const margin = 12;
     const gap = 8;
-    let caret = {
+    let caret = anchor ?? {
       left: Math.max(margin, (window.innerWidth - panelWidth) / 2),
       top: 96,
       bottom: 124,
     };
-    try {
-      const coords = getCaretCoords(editor);
-      caret = { left: coords.left, top: coords.top, bottom: coords.bottom };
-    } catch {
-      // Keep the fallback position when the caret rect is unavailable.
+    if (!anchor) {
+      try {
+        const coords = getCaretCoords(editor);
+        caret = { left: coords.left, top: coords.top, bottom: coords.bottom };
+      } catch {
+        // Keep the fallback position when the caret rect is unavailable.
+      }
     }
     const maxLeft = Math.max(margin, window.innerWidth - panelWidth - margin);
     const left = Math.min(Math.max(margin, caret.left), maxLeft);
@@ -91,7 +97,7 @@ export function EmojiPicker({
     reposition();
     const frame = window.requestAnimationFrame(reposition);
     return () => window.cancelAnimationFrame(frame);
-  }, [open]);
+  }, [anchor?.bottom, anchor?.left, anchor?.top, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -110,6 +116,11 @@ export function EmojiPicker({
   }, [onClose, open]);
 
   const insert = (emoji: string) => {
+    if (onSelect) {
+      onSelect(emoji);
+      onClose(false);
+      return;
+    }
     onClose(false);
     editor.chain().focus().insertContent(emoji).run();
   };

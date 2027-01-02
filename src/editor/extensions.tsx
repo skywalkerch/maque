@@ -2,6 +2,9 @@ import { Extension, Node } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { Plugin } from "@tiptap/pm/state";
 import { ReactNodeViewRenderer } from "@tiptap/react";
+import Subscript from "@tiptap/extension-subscript";
+import Superscript from "@tiptap/extension-superscript";
+import Image from "@tiptap/extension-image";
 import { looksLikeMarkdown, markdownToHtml } from "../lib/markdown";
 import {
   CalloutNodeView,
@@ -9,11 +12,17 @@ import {
   DiagramNodeView,
   DocReferenceNodeView,
   DrawingNodeView,
+  EmojiRowNodeView,
   EmbedNodeView,
+  FootnoteDefNodeView,
+  FootnoteRefNodeView,
+  ImageNodeView,
   MathBlockNodeView,
   MathInlineNodeView,
   MathNodeView,
   MemoNodeView,
+  WikiEmbedNodeView,
+  WikiLinkNodeView,
 } from "./NodeViews";
 import {
   CalendarNodeView,
@@ -28,6 +37,7 @@ import {
   MentionNodeView,
   PollNodeView,
 } from "./ExtraNodeViews";
+import { StickerBoardNodeView } from "../plugins/stickers/StickerBoardNodeView";
 
 function encodeAttr(value: unknown) {
   return encodeURIComponent(String(value ?? ""));
@@ -58,6 +68,10 @@ export const Callout = Node.create({
         default: "💡",
         parseHTML: (element) => element.getAttribute("data-emoji") ?? "💡",
       },
+      title: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-title")),
+      },
     };
   },
   parseHTML() {
@@ -70,12 +84,252 @@ export const Callout = Node.create({
         "data-type": "callout",
         "data-callout-type": String(node.attrs.type ?? "info"),
         "data-emoji": String(node.attrs.emoji ?? "💡"),
+        "data-title": encodeAttr(node.attrs.title),
       },
       0,
     ];
   },
   addNodeView() {
     return ReactNodeViewRenderer(CalloutNodeView);
+  },
+});
+
+export const WikiLink = Node.create({
+  name: "wikiLink",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      target: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-target")),
+      },
+      label: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-label")),
+      },
+      targetId: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-doc-id")),
+      },
+      targetTitle: {
+        default: "",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-doc-title")),
+      },
+      embed: {
+        default: false,
+        parseHTML: (element) =>
+          element.getAttribute("data-embed") === "true",
+        renderHTML: (attributes) =>
+          attributes.embed ? { "data-embed": "true" } : {},
+      },
+    };
+  },
+  parseHTML() {
+    return [
+      { tag: 'span[data-type="wiki-link"]' },
+    ];
+  },
+  renderHTML({ node }) {
+    return [
+      "span",
+      {
+        "data-type": "wiki-link",
+        "data-target": encodeAttr(node.attrs.target),
+        "data-label": encodeAttr(node.attrs.label),
+        "data-doc-id": encodeAttr(node.attrs.targetId),
+        "data-doc-title": encodeAttr(node.attrs.targetTitle),
+        "data-embed": node.attrs.embed ? "true" : "",
+      },
+      String(node.attrs.label || node.attrs.target || ""),
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(WikiLinkNodeView);
+  },
+});
+
+export const WikiEmbed = Node.create({
+  name: "wikiEmbed",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      target: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-target")),
+      },
+      label: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-label")),
+      },
+      targetId: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-doc-id")),
+      },
+      targetTitle: {
+        default: "",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-doc-title")),
+      },
+      kind: {
+        default: "doc",
+        parseHTML: (element) =>
+          element.getAttribute("data-kind") === "image" ? "image" : "doc",
+      },
+      src: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-src")),
+      },
+      width: {
+        default: 0,
+        parseHTML: (element) =>
+          Number(element.getAttribute("data-width")) || 0,
+      },
+      height: {
+        default: 0,
+        parseHTML: (element) =>
+          Number(element.getAttribute("data-height")) || 0,
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="wiki-embed"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "wiki-embed",
+        "data-target": encodeAttr(node.attrs.target),
+        "data-label": encodeAttr(node.attrs.label),
+        "data-doc-id": encodeAttr(node.attrs.targetId),
+        "data-doc-title": encodeAttr(node.attrs.targetTitle),
+        "data-kind": String(node.attrs.kind ?? "doc"),
+        "data-src": encodeAttr(node.attrs.src),
+        "data-width": Number(node.attrs.width) > 0
+          ? String(Number(node.attrs.width))
+          : "",
+        "data-height": Number(node.attrs.height) > 0
+          ? String(Number(node.attrs.height))
+          : "",
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(WikiEmbedNodeView);
+  },
+});
+
+export const FootnoteRef = Node.create({
+  name: "footnoteRef",
+  priority: 1000,
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      footnoteId: {
+        default: "",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-footnote-id")),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'sup[data-type="footnote-ref"]', priority: 100 }];
+  },
+  renderHTML({ node }) {
+    const id = String(node.attrs.footnoteId ?? "");
+    return [
+      "sup",
+      {
+        "data-type": "footnote-ref",
+        "data-footnote-id": encodeAttr(id),
+      },
+      `[${id}]`,
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(FootnoteRefNodeView);
+  },
+});
+
+export const FootnoteDef = Node.create({
+  name: "footnoteDef",
+  group: "block",
+  content: "block+",
+  defining: true,
+  addAttributes() {
+    return {
+      footnoteId: {
+        default: "",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-footnote-id")),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="footnote-def"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "footnote-def",
+        "data-footnote-id": encodeAttr(node.attrs.footnoteId),
+      },
+      0,
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(FootnoteDefNodeView);
+  },
+});
+
+export const EmojiRow = Node.create({
+  name: "emojiRow",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      emojis: {
+        default: "[]",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-emojis")) || "[]",
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="emoji-row"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "emoji-row",
+        "data-emojis": encodeAttr(node.attrs.emojis ?? "[]"),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(EmojiRowNodeView, {
+      stopEvent: ({ event }) => {
+        const target = event.target;
+        return (
+          target instanceof Element &&
+          Boolean(target.closest("button"))
+        );
+      },
+    });
   },
 });
 
@@ -260,6 +514,11 @@ export const MathInline = Node.create({
         default: "",
         parseHTML: (element) => decodeAttr(element.getAttribute("data-latex")),
       },
+      display: {
+        default: false,
+        parseHTML: (element) =>
+          element.getAttribute("data-display") === "true",
+      },
     };
   },
   parseHTML() {
@@ -271,6 +530,7 @@ export const MathInline = Node.create({
       {
         "data-type": "math-inline",
         "data-latex": encodeAttr(node.attrs.latex),
+        ...(node.attrs.display ? { "data-display": "true" } : {}),
       },
     ];
   },
@@ -286,6 +546,53 @@ export const MathInline = Node.create({
     });
   },
 });
+
+export { Subscript, Superscript };
+
+export const SizedImage = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      width: {
+        default: null,
+        parseHTML: (element) => {
+          const raw =
+            element.getAttribute("width") || element.style.width || "";
+          const value = Number.parseInt(raw, 10);
+          return Number.isFinite(value) && value > 0 ? value : null;
+        },
+        renderHTML: (attributes) =>
+          Number(attributes.width) > 0
+            ? { width: String(Number(attributes.width)) }
+            : {},
+      },
+      height: {
+        default: null,
+        parseHTML: (element) => {
+          const raw =
+            element.getAttribute("height") || element.style.height || "";
+          const value = Number.parseInt(raw, 10);
+          return Number.isFinite(value) && value > 0 ? value : null;
+        },
+        renderHTML: (attributes) =>
+          Number(attributes.height) > 0
+            ? { height: String(Number(attributes.height)) }
+            : {},
+      },
+    };
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(ImageNodeView, {
+      stopEvent: ({ event }) => {
+        const target = event.target;
+        return (
+          target instanceof Element &&
+          Boolean(target.closest(".image-resize-handle"))
+        );
+      },
+    });
+  },
+}).configure({ allowBase64: true });
 
 export const EmbedBlock = Node.create({
   name: "embed",
@@ -489,6 +796,38 @@ export const DatabaseBlock = Node.create({
   },
   addNodeView() {
     return ReactNodeViewRenderer(DatabaseBlockNodeView);
+  },
+});
+
+export const StickerBoard = Node.create({
+  name: "stickerBoard",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      stickers: {
+        default: "",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-stickers")),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="sticker-board"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "sticker-board",
+        "data-stickers": encodeAttr(node.attrs.stickers),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(StickerBoardNodeView);
   },
 });
 

@@ -4,32 +4,31 @@ import {
   BookPlus,
   ChevronDown,
   ChevronRight,
-  Clock3,
-  Database,
   FilePlus2,
-  Home,
-  LibraryBig,
-  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Search,
   Settings,
   Star,
-  StickyNote,
-  Trash2,
 } from "./ui/icons";
 import { useAppStore } from "../store/useAppStore";
 import type { DocumentSummary } from "../types";
 import { cn } from "../lib/utils";
 import { AppIcon } from "./ui/Icon";
 import { ThemeEmblem } from "./ui/ThemeEmblem";
+import { useDisabledPlugins } from "../plugins/hooks";
+import { getNavigationItems } from "../plugins/navigation";
 
 function MiniRailContent() {
   const setSidebarCollapsed = useAppStore((state) => state.setSidebarCollapsed);
   const setNavigation = useAppStore((state) => state.setNavigation);
   const setOverlay = useAppStore((state) => state.setOverlay);
   const navigation = useAppStore((state) => state.navigation);
+  const disabledPlugins = useDisabledPlugins();
+  const navItems = getNavigationItems(disabledPlugins);
+  const primaryItems = navItems.filter((item) => item.primary);
+  const secondaryItems = navItems.filter((item) => !item.primary);
   return (
     <div className="sidebar-rail-inner">
       <div className="rail-logo" title="麻雀文档">
@@ -44,46 +43,23 @@ function MiniRailContent() {
         <PanelLeftOpen size={18} />
       </button>
       <div className="rail-divider" />
-      <button
-        type="button"
-        className={cn("rail-button", navigation.type === "home" && "active")}
-        onClick={() => setNavigation({ type: "home" })}
-        title="首页"
-      >
-        <Home size={18} />
-      </button>
-      <button
-        type="button"
-        className={cn("rail-button", navigation.type === "books" && "active")}
-        onClick={() => setNavigation({ type: "books" })}
-        title="知识库"
-      >
-        <LibraryBig size={18} />
-      </button>
-      <button
-        type="button"
-        className={cn("rail-button", navigation.type === "memos" && "active")}
-        onClick={() => setNavigation({ type: "memos" })}
-        title="小记"
-      >
-        <StickyNote size={18} />
-      </button>
-      <button
-        type="button"
-        className={cn("rail-button", navigation.type === "databases" && "active")}
-        onClick={() => setNavigation({ type: "databases" })}
-        title="多维表格"
-      >
-        <Database size={18} />
-      </button>
-      <button
-        type="button"
-        className={cn("rail-button", navigation.type === "graph" && "active")}
-        onClick={() => setNavigation({ type: "graph" })}
-        title="知识图谱"
-      >
-        <Network size={18} />
-      </button>
+      {primaryItems.map((item) => {
+        const Icon = item.icon;
+        return (
+          <button
+            key={item.type}
+            type="button"
+            className={cn(
+              "rail-button",
+              navigation.type === item.type && "active",
+            )}
+            onClick={() => setNavigation({ type: item.type })}
+            title={item.label}
+          >
+            <Icon size={18} />
+          </button>
+        );
+      })}
       <button
         type="button"
         className="rail-button"
@@ -100,30 +76,23 @@ function MiniRailContent() {
       >
         <Plus size={18} />
       </button>
-      <button
-        type="button"
-        className={cn("rail-button", navigation.type === "recent" && "active")}
-        onClick={() => setNavigation({ type: "recent" })}
-        title="最近"
-      >
-        <Clock3 size={18} />
-      </button>
-      <button
-        type="button"
-        className={cn("rail-button", navigation.type === "favorites" && "active")}
-        onClick={() => setNavigation({ type: "favorites" })}
-        title="收藏"
-      >
-        <Star size={18} />
-      </button>
-      <button
-        type="button"
-        className={cn("rail-button", navigation.type === "trash" && "active")}
-        onClick={() => setNavigation({ type: "trash" })}
-        title="回收站"
-      >
-        <Trash2 size={18} />
-      </button>
+      {secondaryItems.map((item) => {
+        const Icon = item.icon;
+        return (
+          <button
+            key={item.type}
+            type="button"
+            className={cn(
+              "rail-button",
+              navigation.type === item.type && "active",
+            )}
+            onClick={() => setNavigation({ type: item.type })}
+            title={item.label}
+          >
+            <Icon size={18} />
+          </button>
+        );
+      })}
       <div className="rail-spacer" />
       <button
         type="button"
@@ -252,18 +221,10 @@ export function Sidebar() {
   const toggleBook = useAppStore((state) => state.toggleBook);
   const setActiveBook = useAppStore((state) => state.setActiveBook);
   const createDocument = useAppStore((state) => state.createDocument);
+  const disabledPlugins = useDisabledPlugins();
 
   const activeDocId = navigation.type === "doc" ? navigation.docId : null;
-  const navItems = [
-    { type: "home" as const, label: "首页", icon: Home },
-    { type: "books" as const, label: "知识库", icon: LibraryBig },
-    { type: "memos" as const, label: "小记", icon: StickyNote },
-    { type: "databases" as const, label: "多维表格", icon: Database },
-    { type: "graph" as const, label: "知识图谱", icon: Network },
-    { type: "recent" as const, label: "最近", icon: Clock3 },
-    { type: "favorites" as const, label: "收藏", icon: Star },
-    { type: "trash" as const, label: "回收站", icon: Trash2 },
-  ];
+  const navItems = getNavigationItems(disabledPlugins);
 
   const quickCreate = async (bookId: string) => {
     setActiveBook(bookId);

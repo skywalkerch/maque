@@ -55,6 +55,10 @@ function loadDatabase(): LocalDatabase {
           parsed.dataTables = createSeedDataTables();
           migrated = true;
         }
+        if (!parsed.pluginData || typeof parsed.pluginData !== "object") {
+          parsed.pluginData = {};
+          migrated = true;
+        }
         if (migrated) {
           saveDatabase(parsed);
         }
@@ -639,6 +643,35 @@ export async function localInvoke<T>(
     case "set_setting": {
       db.settings[String(args.key)] = String(args.value);
       result = null;
+      break;
+    }
+    case "get_plugin_data": {
+      const pluginId = String(args.pluginId);
+      const key = String(args.key);
+      result = db.pluginData?.[pluginId]?.[key] ?? null;
+      break;
+    }
+    case "set_plugin_data": {
+      const pluginId = String(args.pluginId);
+      const key = String(args.key);
+      if (!db.pluginData) db.pluginData = {};
+      if (!db.pluginData[pluginId]) db.pluginData[pluginId] = {};
+      db.pluginData[pluginId][key] = String(args.value);
+      result = null;
+      break;
+    }
+    case "delete_plugin_data": {
+      const pluginId = String(args.pluginId);
+      const key = String(args.key);
+      if (db.pluginData?.[pluginId]) {
+        delete db.pluginData[pluginId][key];
+      }
+      result = null;
+      break;
+    }
+    case "list_plugin_data": {
+      const pluginId = String(args.pluginId);
+      result = { ...(db.pluginData?.[pluginId] ?? {}) };
       break;
     }
     case "read_text_file":

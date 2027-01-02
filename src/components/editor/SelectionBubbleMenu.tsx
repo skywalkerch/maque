@@ -51,6 +51,7 @@ export function SelectionBubbleMenu({
         return (
           !current.isActive("drawingBlock") &&
           !current.isActive("embed") &&
+          !current.isActive("image") &&
           !current.isActive("math") &&
           !current.isActive("mathBlock") &&
           !current.isActive("mathInline")

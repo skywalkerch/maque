@@ -61,6 +61,8 @@ import { useAppStore } from "../../store/useAppStore";
 import { matchesBinding, shortcutFor } from "../../lib/shortcuts";
 import { cn, getMemoTitle, makeExcerpt } from "../../lib/utils";
 import { markdownToPlainText } from "../../lib/markdown";
+import { useDisabledPlugins } from "../../plugins/hooks";
+import { isPluginEnabled } from "../../plugins/registry";
 
 const DEFAULT_TEXT_DIAGRAM = `sequenceDiagram
   participant U as 用户
@@ -283,6 +285,8 @@ const DISCOVERY_GROUPS: Array<{
     ids: [
       "mention",
       "knowledge-content",
+      "todos",
+      "sticker",
       "calendar",
       "date",
       "poll",
@@ -294,7 +298,15 @@ const DISCOVERY_GROUPS: Array<{
   },
   {
     title: "基础内容",
-    ids: ["table", "image", "link", "embed", "formula"],
+    ids: [
+      "table",
+      "image",
+      "link",
+      "wiki-link",
+      "embed",
+      "wiki-embed",
+      "formula",
+    ],
     layout: "list",
   },
   { title: "智能专区", ids: ["ai-assist"], layout: "list" },
@@ -323,6 +335,7 @@ export function CommandPalette({
   onInsertLink,
   onInsertEmbed,
   onOpenDrawing,
+  onAddSticker,
   onOpenAi,
   onInsertGallery,
   onInsertLocalFile,
@@ -336,11 +349,14 @@ export function CommandPalette({
   onInsertLink: () => void;
   onInsertEmbed: () => void;
   onOpenDrawing: (kind: "board" | "mindmap") => void;
+  onAddSticker: () => void;
   onOpenAi: () => void;
   onInsertGallery: (variant: "gallery" | "album") => void;
   onInsertLocalFile: () => void;
   onOpenEmojiPicker: () => void;
-  onOpenContentPicker: (mode: "reference" | "mention") => void;
+  onOpenContentPicker: (
+    mode: "reference" | "mention" | "wiki" | "embed",
+  ) => void;
 }) {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -357,9 +373,16 @@ export function CommandPalette({
   const documents = useAppStore((state) => state.documents);
   const dataTables = useAppStore((state) => state.dataTables);
   const currentDocId = useAppStore((state) => state.document?.id ?? null);
+  const disabledPlugins = useDisabledPlugins();
+  const memosEnabled = isPluginEnabled("memos", disabledPlugins);
+  const databasesEnabled = isPluginEnabled("databases", disabledPlugins);
+  const agentEnabled = isPluginEnabled("agent", disabledPlugins);
+  const todosEnabled = isPluginEnabled("todos", disabledPlugins);
+  const stickersEnabled = isPluginEnabled("stickers", disabledPlugins);
 
   const commands = useMemo<CommandItem[]>(
-    () => [
+    () => {
+      const allCommands: CommandItem[] = [
       {
         id: "paragraph",
         group: "基础格式",
@@ -443,6 +466,30 @@ export function CommandPalette({
         shortcut: "Ctrl+Shift+9",
         icon: <ListTodo size={17} />,
         run: () => editor.chain().focus().toggleTaskList().run(),
+      },
+      {
+        id: "todos",
+        group: "小工具",
+        title: "待办清单",
+        description: "打开本地待办工作台，管理优先级、日期和标签",
+        keywords: ["todo", "todos", "task", "待办", "清单", "daiban"],
+        slashAlias: "/dbqd",
+        aliases: ["todo", "todos", "daiban", "dbqd"],
+        recentLabel: "待办清单",
+        icon: <ListTodo size={17} />,
+        run: () => useAppStore.getState().setNavigation({ type: "todos" }),
+      },
+      {
+        id: "sticker",
+        group: "布局和样式",
+        title: "自由贴纸",
+        description: "在正文任意位置贴放文字与表情贴纸",
+        keywords: ["sticker", "stickers", "贴纸", "表情贴纸", "tiezhi", "tz"],
+        slashAlias: "/tz",
+        aliases: ["sticker", "tiezhi", "tz"],
+        recentLabel: "自由贴纸",
+        icon: <Smile size={17} />,
+        run: () => onAddSticker(),
       },
       {
         id: "inline-code",
@@ -554,6 +601,47 @@ export function CommandPalette({
         recentLabel: "嵌入",
         icon: <Globe2 size={17} />,
         run: onInsertEmbed,
+      },
+      {
+        id: "wiki-link",
+        group: "基础内容",
+        title: "双链",
+        description: "链接到知识库中的另一篇文档",
+        keywords: [
+          "wiki",
+          "wikilink",
+          "backlink",
+          "双链",
+          "双向链接",
+          "[[",
+          "shuanglian",
+        ],
+        slashAlias: "/sl",
+        aliases: ["wiki", "wikilink", "shuanglian"],
+        recentLabel: "双链",
+        icon: <Link2 size={17} />,
+        run: () => onOpenContentPicker("wiki"),
+      },
+      {
+        id: "wiki-embed",
+        group: "基础内容",
+        title: "嵌入文档",
+        description: "在文档中显示另一篇文档或图片",
+        keywords: [
+          "embed",
+          "transclusion",
+          "wiki",
+          "嵌入",
+          "嵌入文档",
+          "引入",
+          "![[",
+          "qianruwendang",
+        ],
+        slashAlias: "/qrd",
+        aliases: ["wikembed", "embeddoc", "qianruwendang"],
+        recentLabel: "嵌入文档",
+        icon: <BookOpen size={17} />,
+        run: () => onOpenContentPicker("embed"),
       },
       {
         id: "divider",
@@ -1016,22 +1104,36 @@ export function CommandPalette({
         icon: <Search size={17} />,
         run: () => useAppStore.getState().setOverlay("search"),
       },
-    ],
+      ];
+      return allCommands.filter((item) => {
+        if (item.id === "ai-assist") return agentEnabled;
+        if (item.id === "datatable") return databasesEnabled;
+        if (item.id === "todos") return todosEnabled;
+        if (item.id === "sticker") return stickersEnabled;
+        return true;
+      });
+    },
     [
+      agentEnabled,
+      databasesEnabled,
       editor,
       onInsertEmbed,
       onInsertGallery,
       onInsertImage,
       onInsertLink,
       onInsertLocalFile,
+      onAddSticker,
       onOpenAi,
       onOpenContentPicker,
       onOpenDrawing,
       onOpenEmojiPicker,
+      stickersEnabled,
+      todosEnabled,
     ],
   );
 
   const memoCommands = useMemo<CommandItem[]>(() => {
+    if (!memosEnabled) return [];
     const keyword = query.trim().toLowerCase();
     const matched = memos
       .map((memo) => {
@@ -1091,7 +1193,7 @@ export function CommandPalette({
         },
       };
     });
-  }, [editor, memos, query]);
+  }, [editor, memos, memosEnabled, query]);
 
   const docCommands = useMemo<CommandItem[]>(() => {
     const keyword = query.trim().toLowerCase();
@@ -1160,6 +1262,7 @@ export function CommandPalette({
   }, [currentDocId, documents, editor, query]);
 
   const databaseCommands = useMemo<CommandItem[]>(() => {
+    if (!databasesEnabled) return [];
     const keyword = query.trim().toLowerCase();
     const matched = dataTables
       .map((table) => {
@@ -1218,7 +1321,7 @@ export function CommandPalette({
         },
       };
     });
-  }, [dataTables, editor, query]);
+  }, [dataTables, databasesEnabled, editor, query]);
 
   const allCommands = useMemo(
     () => [

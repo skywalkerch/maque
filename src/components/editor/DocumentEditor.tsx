@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
   EditorContent,
@@ -13,6 +14,7 @@ import {
   type JSONContent,
 } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { DragHandle } from "@tiptap/extension-drag-handle-react";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
 import {
@@ -26,7 +28,6 @@ import { TextStyle } from "@tiptap/extension-text-style";
 import FontSize from "@tiptap/extension-text-style/font-size";
 import Color from "@tiptap/extension-color";
 import Highlight from "@tiptap/extension-highlight";
-import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
 import CharacterCount from "@tiptap/extension-character-count";
 import {
@@ -41,9 +42,12 @@ import {
   DiagramBlock,
   DocReference,
   DrawingBlock,
+  EmojiRow,
   EmbedBlock,
   EncryptedBlock,
   FileBlock,
+  FootnoteDef,
+  FootnoteRef,
   GalleryBlock,
   KanbanBlock,
   MarkdownPaste,
@@ -53,6 +57,12 @@ import {
   MathInline,
   MemoBlock,
   PollBlock,
+  StickerBoard,
+  Subscript,
+  Superscript,
+  SizedImage,
+  WikiEmbed,
+  WikiLink,
 } from "../../editor/extensions";
 import { MultiTabCodeBlock, codeLowlight } from "../../editor/codeBlock";
 import { MarkdownInlineRules } from "../../editor/markdownInline";
@@ -72,6 +82,11 @@ import {
   type EmbedEditDetail,
 } from "../../editor/bridge";
 import { api } from "../../lib/api";
+import {
+  MAX_BLOCK_EMOJIS,
+  parseBlockEmojis,
+  addBlockEmoji,
+} from "../../lib/emojiRow";
 import {
   openExternalUrl,
   pickImageFile,
@@ -97,6 +112,7 @@ import type {
   OutlineItem,
 } from "../../types";
 import { AppIcon, DOCUMENT_ICON_CHOICES } from "../ui/Icon";
+import { GripVertical, Smile } from "../ui/icons";
 import { EditorToolbar } from "./EditorToolbar";
 import { TableContextToolbar } from "./TableContextToolbar";
 import { SelectionBubbleMenu } from "./SelectionBubbleMenu";
@@ -111,6 +127,11 @@ import { DrawingModal, preloadDrawingCanvas } from "./DrawingModal";
 import { EmojiPicker } from "./EmojiPicker";
 import { openAgentChat } from "../../lib/agent/events";
 import { matchesBinding, shortcutFor } from "../../lib/shortcuts";
+import {
+  DocumentStickerLayer,
+  type DocumentStickerLayerHandle,
+  type StickerSeed,
+} from "../../plugins/stickers/DocumentStickerLayer";
 
 function stripTrailingEmptyParagraphs(html: string) {
   let result = html.trim();
@@ -119,6 +140,46 @@ function stripTrailingEmptyParagraphs(html: string) {
     result = result.replace(trailingEmpty, "").trim();
   }
   return result;
+}
+
+function resolveTopLevelBlockRange(editor: Editor, element: Element) {
+  const view = editor.view;
+  const doc = view.state.doc;
+  try {
+    const pos = view.posAtDOM(element, 0);
+    for (const candidate of [pos, Math.max(0, pos - 1), pos + 1]) {
+      if (candidate > doc.content.size) continue;
+      const $pos = doc.resolve(candidate);
+      const start = $pos.depth >= 1 && $pos.node(1).type.name !== "doc"
+        ? $pos.before(1)
+        : candidate;
+      const node = doc.nodeAt(start);
+      if (!node) continue;
+      const dom = view.nodeDOM(start);
+      if (
+        dom === element ||
+        (dom instanceof Element &&
+          (dom.contains(element) || element.contains(dom)))
+      ) {
+        return { start, end: start + node.nodeSize };
+      }
+    }
+  } catch {
+    // Fall through to matching the rendered top-level child.
+  }
+  let found: { start: number; end: number } | null = null;
+  doc.forEach((node, offset) => {
+    if (found) return;
+    const dom = view.nodeDOM(offset);
+    if (
+      dom === element ||
+      (dom instanceof Element &&
+        (dom.contains(element) || element.contains(dom)))
+    ) {
+      found = { start: offset, end: offset + node.nodeSize };
+    }
+  });
+  return found;
 }
 
 const EDITOR_EXTENSIONS = [
@@ -141,12 +202,14 @@ const EDITOR_EXTENSIONS = [
   TableRow,
   TableHeader,
   TableCell,
-  TextAlign.configure({ types: ["heading", "paragraph", "math", "mathBlock"] }),
+  TextAlign.configure({
+    types: ["heading", "paragraph", "math", "mathBlock", "image"],
+  }),
   TextStyle,
   FontSize,
   Color,
   Highlight.configure({ multicolor: true }),
-  Image.configure({ allowBase64: true }),
+  SizedImage,
   Placeholder.configure({
     placeholder: "输入内容，支持 Markdown 快捷语法、粘贴转换和本地图片…",
   }),
@@ -155,6 +218,7 @@ const EDITOR_EXTENSIONS = [
   Callout,
   DrawingBlock,
   DiagramBlock,
+  EmojiRow,
   DetailsBlock,
   Column,
   ColumnsBlock,
@@ -167,12 +231,19 @@ const EDITOR_EXTENSIONS = [
   FileBlock,
   KanbanBlock,
   Mention,
+  WikiLink,
+  WikiEmbed,
+  FootnoteRef,
+  FootnoteDef,
+  Superscript,
+  Subscript,
   MathExtension,
   MathBlock,
   MathInline,
   EmbedBlock,
   MemoBlock,
   DatabaseBlock,
+  StickerBoard,
   DocReference,
   MarkdownPaste,
   MarkdownInlineRules,
@@ -205,6 +276,8 @@ type EditorDialogState =
       insideLink: boolean;
     }
   | null;
+
+type ContentPickerMode = "reference" | "mention" | "wiki" | "embed";
 
 function getInitialContent(doc: DocumentDetail): JSONContent | string {
   const rawJson = doc.contentJson?.trim();
@@ -251,13 +324,23 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [dialog, setDialog] = useState<EditorDialogState>(null);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [contentPicker, setContentPicker] = useState<
-    "reference" | "mention" | null
-  >(null);
+  const [contentPicker, setContentPicker] =
+    useState<ContentPickerMode | null>(null);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [blockEmojiHover, setBlockEmojiHover] = useState<{
+    start: number;
+    end: number;
+    left: number;
+    top: number;
+  } | null>(null);
+  const [blockEmojiTarget, setBlockEmojiTarget] = useState<{
+    pos: number;
+    anchor: { left: number; top: number; bottom: number };
+  } | null>(null);
   const hadDialogRef = useRef(false);
 
   const editorRef = useRef<Editor | null>(null);
+  const stickerLayerRef = useRef<DocumentStickerLayerHandle | null>(null);
   const titleRef = useRef(doc.title);
   const iconRef = useRef(doc.icon || "file-text");
   const titleInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -284,12 +367,21 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
   const openMentionRef = useRef<() => void>(() => {});
   const dialogOpenRef = useRef(false);
   const commandOpenRef = useRef(false);
-  const contentPickerRef = useRef<"reference" | "mention" | null>(null);
+  const contentPickerRef = useRef<ContentPickerMode | null>(null);
   const emojiPickerOpenRef = useRef(false);
+  const blockEmojiTargetRef = useRef<{
+    pos: number;
+    anchor: { left: number; top: number; bottom: number };
+  } | null>(null);
+  const lastHoverBlockRef = useRef<Element | null>(null);
+  const dragSnapshotRef = useRef<
+    Array<{ element: HTMLElement; top: number }>
+  >([]);
   dialogOpenRef.current = Boolean(dialog);
   commandOpenRef.current = commandOpen;
   contentPickerRef.current = contentPicker;
-  emojiPickerOpenRef.current = emojiPickerOpen;
+  emojiPickerOpenRef.current = emojiPickerOpen || Boolean(blockEmojiTarget);
+  blockEmojiTargetRef.current = blockEmojiTarget;
 
   const queueSave = useCallback(() => {
     if (scheduleTimerRef.current !== null) {
@@ -466,9 +558,11 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
             !$from.marks().some((mark) => mark.type.name === "code") &&
             ($from.parentOffset === 0 ||
               /\s/.test(
-                $from.parent.textContent.slice(
-                  Math.max(0, $from.parentOffset - 1),
-                  $from.parentOffset,
+                view.state.doc.textBetween(
+                  $from.pos - 1,
+                  $from.pos,
+                  undefined,
+                  "\ufffc",
                 ),
               ))
           ) {
@@ -491,9 +585,11 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
             !$from.marks().some((mark) => mark.type.name === "code") &&
             ($from.parentOffset === 0 ||
               /\s/.test(
-                $from.parent.textContent.slice(
-                  Math.max(0, $from.parentOffset - 1),
-                  $from.parentOffset,
+                view.state.doc.textBetween(
+                  $from.pos - 1,
+                  $from.pos,
+                  undefined,
+                  "\ufffc",
                 ),
               ))
           ) {
@@ -569,6 +665,178 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
   useEffect(() => registerEditorFlush(() => saveNowRef.current()), []);
 
   useEffect(() => {
+    const hideHover = () => {
+      lastHoverBlockRef.current = null;
+      setBlockEmojiHover(null);
+    };
+    window.addEventListener("scroll", hideHover, true);
+    return () => window.removeEventListener("scroll", hideHover, true);
+  }, []);
+
+  useEffect(
+    () => () => {
+      document.body.classList.remove("is-block-dragging");
+    },
+    [],
+  );
+
+  const handleBlockDragStart = useCallback(() => {
+    const dom = editorRef.current?.view.dom;
+    if (!dom) return;
+    const snapshot: Array<{ element: HTMLElement; top: number }> = [];
+    const viewportHeight = window.innerHeight;
+    Array.from(dom.children).forEach((child) => {
+      if (!(child instanceof HTMLElement)) return;
+      const rect = child.getBoundingClientRect();
+      if (rect.bottom < -600 || rect.top > viewportHeight + 600) return;
+      snapshot.push({ element: child, top: rect.top });
+    });
+    dragSnapshotRef.current = snapshot;
+    document.body.classList.add("is-block-dragging");
+  }, []);
+
+  const handleBlockDragEnd = useCallback(() => {
+    document.body.classList.remove("is-block-dragging");
+    const snapshot = dragSnapshotRef.current;
+    dragSnapshotRef.current = [];
+    if (
+      !snapshot.length ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+    const animateReorder = () => {
+      snapshot.forEach(({ element, top }) => {
+        if (!element.isConnected) return;
+        const nextTop = element.getBoundingClientRect().top;
+        const delta = top - nextTop;
+        if (
+          Math.abs(delta) < 0.5 ||
+          Math.abs(delta) > window.innerHeight * 2 ||
+          typeof element.animate !== "function"
+        ) {
+          return;
+        }
+        try {
+          element.animate(
+            [
+              { transform: `translateY(${delta}px)` },
+              { transform: "translateY(0)" },
+            ],
+            {
+              duration: 200,
+              easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+            },
+          );
+        } catch {
+          // The reorder itself already finished; skip decorative motion.
+        }
+      });
+    };
+    window.requestAnimationFrame(() => window.requestAnimationFrame(animateReorder));
+  }, []);
+
+  const handleEditorMouseMove = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (!editor || dialogOpenRef.current) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const dom = editor.view.dom;
+      if (target.closest(".block-emoji-trigger")) return;
+      if (!dom.contains(target)) {
+        if (lastHoverBlockRef.current) {
+          lastHoverBlockRef.current = null;
+          setBlockEmojiHover(null);
+        }
+        return;
+      }
+      if (target.closest(".block-emoji-row")) {
+        lastHoverBlockRef.current = null;
+        setBlockEmojiHover(null);
+        return;
+      }
+      let block: Element | null = target;
+      while (block && block.parentElement !== dom) {
+        block = block.parentElement;
+      }
+      if (!block) return;
+      if (lastHoverBlockRef.current === block) return;
+      lastHoverBlockRef.current = block;
+      const range = resolveTopLevelBlockRange(editor, block);
+      if (!range) {
+        setBlockEmojiHover(null);
+        return;
+      }
+      const rect = block.getBoundingClientRect();
+      setBlockEmojiHover({
+        start: range.start,
+        end: range.end,
+        left: Math.max(10, Math.min(window.innerWidth - 42, rect.right + 8)),
+        top: Math.max(8, Math.min(window.innerHeight - 44, rect.top + 2)),
+      });
+    },
+    [editor],
+  );
+
+  const hideEditorBlockTrigger = useCallback(() => {
+    lastHoverBlockRef.current = null;
+    setBlockEmojiHover(null);
+  }, []);
+
+  const openBlockEmojiPicker = useCallback(() => {
+    const hover = blockEmojiHover;
+    if (!hover) return;
+    lastHoverBlockRef.current = null;
+    setBlockEmojiHover(null);
+    setCommandOpen(false);
+    setContentPicker(null);
+    setEmojiPickerOpen(false);
+    setBlockEmojiTarget({
+      pos: hover.end,
+      anchor: { left: hover.left, top: hover.top, bottom: hover.top + 26 },
+    });
+  }, [blockEmojiHover]);
+
+  const applyBlockEmoji = useCallback((targetPos: number, emoji: string) => {
+    const current = editorRef.current;
+    if (!current || current.isDestroyed) return;
+    const rowType = current.schema.nodes.emojiRow;
+    if (!rowType) return;
+    const existing = current.state.doc.nodeAt(targetPos);
+    if (existing?.type.name === "emojiRow") {
+      const result = addBlockEmoji(
+        parseBlockEmojis(existing.attrs.emojis),
+        emoji,
+      );
+      if (result.limited) {
+        useAppStore
+          .getState()
+          .showToast(`每行最多添加 ${MAX_BLOCK_EMOJIS} 个表情`, "default");
+        return;
+      }
+      if (result.duplicate) {
+        useAppStore.getState().showToast("这个表情已经添加过了", "default");
+        return;
+      }
+      if (!result.changed) return;
+      const tr = current.state.tr.setNodeMarkup(targetPos, undefined, {
+        ...existing.attrs,
+        emojis: JSON.stringify(result.emojis),
+      });
+      current.view.dispatch(tr);
+      return;
+    }
+    current
+      .chain()
+      .focus()
+      .insertContentAt(targetPos, {
+        type: "emojiRow",
+        attrs: { emojis: JSON.stringify([emoji]) },
+      })
+      .run();
+  }, []);
+
+  useEffect(() => {
     if (!editor) return;
     const applyEdit = (
       edit: DocumentAgentEdit,
@@ -618,6 +886,15 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
       const current = editorRef.current;
       if (!current || current.isDestroyed) {
         return { ok: false, message: "请先打开或创建一篇文档" };
+      }
+      if (block.type === "stickers" || block.type === "stickerBoard") {
+        const result = stickerLayerRef.current?.addSticker(block.stickers);
+        return result?.ok
+          ? { ok: true, message: result.message }
+          : {
+              ok: false,
+              message: result?.message ?? "文档贴纸层尚未准备好",
+            };
       }
       const insertAt = current.state.selection.to;
       let content: Parameters<typeof current.commands.insertContentAt>[1] | null =
@@ -794,6 +1071,8 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
         event.stopPropagation();
         setContentPicker(null);
         setEmojiPickerOpen(false);
+        setBlockEmojiTarget(null);
+        setBlockEmojiHover(null);
         setCommandOpen(true);
         return;
       }
@@ -1103,6 +1382,34 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
     openAgentChat();
   }, []);
 
+  const handleAddDocumentSticker = useCallback(
+    (stickers?: StickerSeed[]) => {
+      const current = editorRef.current;
+      let anchor: { x: number; y: number } | undefined;
+      if (current && !current.isDestroyed) {
+        try {
+          const coords = current.view.coordsAtPos(
+            current.state.selection.to,
+          );
+          anchor = { x: coords.left + 18, y: coords.top + 22 };
+        } catch {
+          anchor = undefined;
+        }
+      }
+      const result = stickerLayerRef.current?.addSticker(stickers, anchor);
+      if (!result) {
+        useAppStore
+          .getState()
+          .showToast("文档贴纸层尚未准备好，请稍后再试。", "error");
+        return;
+      }
+      if (!result.ok) {
+        useAppStore.getState().showToast(result.message, "error");
+      }
+    },
+    [],
+  );
+
   const closeCommandPalette = useCallback((refocusEditor = true) => {
     setCommandOpen(false);
     if (refocusEditor) {
@@ -1127,6 +1434,7 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
 
   const closeEmojiPicker = useCallback((refocusEditor = true) => {
     setEmojiPickerOpen(false);
+    setBlockEmojiTarget(null);
     if (refocusEditor) {
       const active = document.activeElement;
       if (active instanceof HTMLElement && active.closest(".emoji-picker")) {
@@ -1259,11 +1567,56 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
                 })
               }
               onOpenDrawing={openDrawing}
+              onAddSticker={() => handleAddDocumentSticker()}
             />
-            {!dialog && !commandOpen && !contentPicker && !emojiPickerOpen && (
+            {!dialog &&
+              !commandOpen &&
+              !contentPicker &&
+              !emojiPickerOpen &&
+              !blockEmojiTarget && (
               <TableContextToolbar editor={editor} />
             )}
-            <EditorContent editor={editor} className="editor-content" />
+            <div
+              className="editor-surface"
+              onMouseMove={handleEditorMouseMove}
+              onMouseLeave={hideEditorBlockTrigger}
+            >
+              <EditorContent editor={editor} className="editor-content" />
+              {blockEmojiHover &&
+                !blockEmojiTarget &&
+                !emojiPickerOpen &&
+                !dialog && (
+                  <button
+                    type="button"
+                    className="block-emoji-trigger"
+                    style={{
+                      left: `${blockEmojiHover.left}px`,
+                      top: `${blockEmojiHover.top}px`,
+                    }}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={openBlockEmojiPicker}
+                    title="为这个块添加表情行"
+                    aria-label="为这个块添加表情行"
+                  >
+                    <Smile size={14} />
+                  </button>
+                )}
+              <DocumentStickerLayer
+                ref={stickerLayerRef}
+                documentId={doc.id}
+              />
+            </div>
+            <DragHandle
+              editor={editor}
+              className="block-drag-handle"
+              nested={{ edgeDetection: "left" }}
+              onElementDragStart={handleBlockDragStart}
+              onElementDragEnd={handleBlockDragEnd}
+            >
+              <span className="block-drag-handle-grip" aria-hidden="true">
+                <GripVertical size={15} />
+              </span>
+            </DragHandle>
             <SelectionBubbleMenu editor={editor} onInsertLink={openLinkDialog} />
             <CommandPalette
               editor={editor}
@@ -1279,15 +1632,19 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
                 })
               }
               onOpenDrawing={openDrawing}
+              onAddSticker={() => handleAddDocumentSticker()}
               onOpenAi={openAiPanel}
               onInsertGallery={(variant) => void handleInsertGallery(variant)}
               onInsertLocalFile={() => void handleInsertLocalFile()}
               onOpenEmojiPicker={() => {
                 setContentPicker(null);
+                setBlockEmojiTarget(null);
+                setBlockEmojiHover(null);
                 setEmojiPickerOpen(true);
               }}
               onOpenContentPicker={(mode) => {
                 setEmojiPickerOpen(false);
+                setBlockEmojiTarget(null);
                 setContentPicker(mode);
               }}
             />
@@ -1299,7 +1656,16 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
             />
             <EmojiPicker
               editor={editor}
-              open={emojiPickerOpen}
+              open={emojiPickerOpen || Boolean(blockEmojiTarget)}
+              anchor={blockEmojiTarget?.anchor}
+              onSelect={
+                blockEmojiTarget
+                  ? (emoji) => {
+                      const target = blockEmojiTargetRef.current;
+                      if (target) applyBlockEmoji(target.pos, emoji);
+                    }
+                  : undefined
+              }
               onClose={closeEmojiPicker}
             />
           </>

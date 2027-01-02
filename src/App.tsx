@@ -16,12 +16,6 @@ import { isTauri } from "./lib/api";
 import { resolveTheme } from "./lib/utils";
 import { useAppStore } from "./store/useAppStore";
 import { Sidebar } from "./components/Sidebar";
-import { DocumentView } from "./components/DocumentView";
-import { LibraryView } from "./components/LibraryView";
-import { KnowledgeBaseView } from "./components/KnowledgeBaseView";
-import { MemoView } from "./components/MemoView";
-import { DatabaseView } from "./components/DatabaseView";
-import { GraphView } from "./components/GraphView";
 import { OverlayHost } from "./components/Overlays";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { AgentChatDock } from "./components/agent/AgentChatDock";
@@ -41,6 +35,11 @@ import {
   type ShortcutActionId,
 } from "./lib/shortcuts";
 import type { UpdateDownloadProgress } from "./types";
+import { isPluginEnabled } from "./plugins/registry";
+import {
+  navigationViewKey,
+  resolveNavigationView,
+} from "./plugins/views";
 
 function ToastViewport() {
   const toast = useAppStore((state) => state.toast);
@@ -82,18 +81,10 @@ function ToastViewport() {
 
 function InitializedApp() {
   const navigation = useAppStore((state) => state.navigation);
-  const viewKey =
-    navigation.type === "doc"
-      ? "document"
-      : navigation.type === "books"
-        ? "books"
-        : navigation.type === "memos"
-          ? "memos"
-          : navigation.type === "databases"
-            ? "databases"
-            : navigation.type === "graph"
-              ? "graph"
-          : "library";
+  const disabledPlugins = useAppStore(
+    (state) => state.settings.disabledPlugins,
+  );
+  const viewKey = navigationViewKey(navigation);
   const [settledViewKey, setSettledViewKey] = useState(viewKey);
   useEffect(() => {
     if (settledViewKey === viewKey) return;
@@ -105,20 +96,8 @@ function InitializedApp() {
     return () => window.clearTimeout(timer);
   }, [settledViewKey, viewKey]);
   const viewReady = settledViewKey === viewKey;
-  const view =
-    navigation.type === "doc" ? (
-      <DocumentView />
-    ) : navigation.type === "books" ? (
-      <KnowledgeBaseView />
-    ) : navigation.type === "memos" ? (
-      <MemoView />
-    ) : navigation.type === "databases" ? (
-      <DatabaseView />
-    ) : navigation.type === "graph" ? (
-      <GraphView />
-    ) : (
-      <LibraryView />
-    );
+  const view = resolveNavigationView(navigation, disabledPlugins);
+  const agentEnabled = isPluginEnabled("agent", disabledPlugins);
   return (
     <div className="app-shell">
       <Sidebar />
@@ -141,7 +120,7 @@ function InitializedApp() {
       <OverlayHost />
       <UpdateDialog />
       <McpHost />
-      <AgentChatDock />
+      {agentEnabled && <AgentChatDock />}
       <ToastViewport />
     </div>
   );
@@ -296,7 +275,11 @@ function App() {
       const matches = (id: keyof typeof shortcuts) =>
         matchesBinding(event, shortcuts[id]);
 
-      if (matches("toggleAgent")) {
+      const agentEnabled = isPluginEnabled(
+        "agent",
+        state.settings.disabledPlugins,
+      );
+      if (agentEnabled && matches("toggleAgent")) {
         event.preventDefault();
         window.dispatchEvent(new CustomEvent(AGENT_CHAT_TOGGLE_EVENT));
         return;
@@ -311,7 +294,7 @@ function App() {
         void flushPendingEditors();
         return;
       }
-      if (!state.overlay) {
+      if (!state.overlay && agentEnabled) {
         const models = listSelectableModels(state.settings.modelProviders);
         for (let index = 0; index < 5; index += 1) {
           const actionId = `model${index + 1}` as ShortcutActionId;

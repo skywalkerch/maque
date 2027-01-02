@@ -27,6 +27,7 @@ import type {
   DataTable,
   DocumentDetail,
   Navigation,
+  TodoPriority,
 } from "../../types";
 import { extractMemoTags } from "../memoTags";
 import { findSkill } from "./skills";
@@ -38,6 +39,18 @@ import {
   type MindmapNode,
   type ShapeElement,
 } from "../../editor/board/model";
+import {
+  isNavigationAllowed,
+  isPluginEnabled,
+  pluginForAgentCapability,
+} from "../../plugins/registry";
+import {
+  clearCompletedTodos,
+  createTodo,
+  deleteTodo,
+  loadTodos,
+  updateTodo,
+} from "../../plugins/todos/store";
 
 function sleep(ms: number) {
   return new Promise<void>((resolve) => window.setTimeout(resolve, ms));
@@ -119,6 +132,14 @@ const CAPABILITY_CATEGORY_RULES: Array<{
     match: (name) => name.includes("data_table"),
   },
   {
+    category: "待办",
+    match: (name) => name.includes("todo"),
+  },
+  {
+    category: "贴纸",
+    match: (name) => name.includes("sticker"),
+  },
+  {
     category: "Skills",
     match: (name) => name === "list_skills" || name === "read_skill",
   },
@@ -137,6 +158,15 @@ function capabilityCategory(name: string) {
   return (
     CAPABILITY_CATEGORY_RULES.find((rule) => rule.match(name))?.category ??
     "其他"
+  );
+}
+
+function capabilityAllowed(name: string) {
+  const pluginId = pluginForAgentCapability(name);
+  if (!pluginId) return true;
+  return isPluginEnabled(
+    pluginId,
+    useAppStore.getState().settings.disabledPlugins,
   );
 }
 
@@ -685,7 +715,7 @@ function dataTableSnapshot(table: DataTable, includeRows = true) {
 export function createBuiltinCapabilities(
   skills: AgentSkill[] = [],
 ): BuiltinCapability[] {
-  return [
+  const capabilities: BuiltinCapability[] = [
     createTool(
       "get_workspace_overview",
       "查看工作区概览",
@@ -1825,13 +1855,21 @@ export function createBuiltinCapabilities(
     createTool(
       "navigate_workspace",
       "切换工作区页面",
-      "切换麻雀中的页面：首页、知识库、小记、多维表格或知识图谱，也可以打开某篇文档。",
+      "切换麻雀中的页面：首页、知识库、小记、待办、多维表格或知识图谱，也可以打开某篇文档。只能切换到当前已启用插件对应的页面。",
       {
         type: "object",
         properties: {
           target: {
             type: "string",
-            enum: ["home", "books", "memos", "databases", "graph", "document"],
+            enum: [
+              "home",
+              "books",
+              "memos",
+              "todos",
+              "databases",
+              "graph",
+              "document",
+            ],
           },
           documentId: { type: "string", description: "当 target=document 时必填" },
         },
@@ -1851,12 +1889,22 @@ export function createBuiltinCapabilities(
             ? { type: "books" }
             : target === "memos"
               ? { type: "memos" }
+              : target === "todos"
+                ? { type: "todos" }
               : target === "databases"
                 ? { type: "databases" }
                 : target === "graph"
                   ? { type: "graph" }
                   : { type: "home" };
-        useAppStore.getState().setNavigation(navigation);
+        const store = useAppStore.getState();
+        if (!isNavigationAllowed(navigation, store.settings.disabledPlugins)) {
+          return textResult(
+            `目标页面 ${target} 所属插件当前已关闭，请先在设置 → 插件中启用。`,
+            { target, code: "plugin_disabled" },
+            true,
+          );
+        }
+        store.setNavigation(navigation);
         return textResult(`已切换到 ${target}`);
       },
     ),
@@ -2462,6 +2510,347 @@ export function createBuiltinCapabilities(
       },
     ),
     createTool(
+      "list_todos",
+      "列出待办",
+      "列出本地待办清单，可按完成状态、优先级、# 标签和关键词筛选。",
+      {
+        type: "object",
+        properties: {
+          status: {
+            type: "string",
+            enum: ["all", "open", "done"],
+            description: "all=全部，open=未完成，done=已完成",
+          },
+          priority: {
+            type: "string",
+            enum: ["none", "low", "medium", "high"],
+          },
+          tag: { type: "string", description: "按标签筛选，可省略 #" },
+          query: { type: "string", description: "按标题关键词筛选" },
+        },
+        additionalProperties: false,
+      },
+      async (params) => {
+        const items = await loadTodos();
+        const status =
+          params.status === "open" || params.status === "done"
+            ? params.status
+            : "all";
+        const priority = ["none", "low", "medium", "high"].includes(
+          String(params.priority ?? ""),
+        )
+          ? (String(params.priority) as TodoPriority)
+          : null;
+        const tag = String(params.tag ?? "").trim().replace(/^#+/, "");
+        const query = String(params.query ?? "").trim().toLowerCase();
+        const filtered = items
+          .filter((item) => {
+            if (status === "open" && item.done) return false;
+            if (status === "done" && !item.done) return false;
+            if (priority && item.priority !== priority) return false;
+            if (tag && !item.tags.includes(tag)) return false;
+            if (query && !item.title.toLowerCase().includes(query)) return false;
+            return true;
+          })
+          .sort(
+            (left, right) =>
+              Number(left.done) - Number(right.done) ||
+              right.updatedAt - left.updatedAt,
+          )
+          .slice(0, 150);
+        return textResult(
+          JSON.stringify({ count: filtered.length, todos: filtered }),
+        );
+      },
+    ),
+    createTool(
+      "create_todo",
+      "创建待办",
+      "创建一条本地待办，可设置优先级、截止日期和 # 标签。",
+      {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "待办内容" },
+          priority: {
+            type: "string",
+            enum: ["none", "low", "medium", "high"],
+          },
+          dueDate: {
+            type: "string",
+            description: "截止日期，格式 YYYY-MM-DD，可留空",
+          },
+          tags: {
+            type: "array",
+            items: { type: "string" },
+            description: "标签列表，不需要加 #",
+          },
+        },
+        required: ["title"],
+        additionalProperties: false,
+      },
+      async (params) => {
+        try {
+          const priority = ["none", "low", "medium", "high"].includes(
+            String(params.priority ?? ""),
+          )
+            ? (String(params.priority) as TodoPriority)
+            : "none";
+          const item = await createTodo({
+            title: String(params.title ?? ""),
+            priority,
+            dueDate: String(params.dueDate ?? "").trim(),
+            tags: Array.isArray(params.tags)
+              ? params.tags.map((tag: unknown) => String(tag))
+              : [],
+          });
+          return textResult(JSON.stringify({ ok: true, todo: item }));
+        } catch (error) {
+          return textResult(
+            error instanceof Error ? error.message : String(error),
+            {},
+            true,
+          );
+        }
+      },
+    ),
+    createTool(
+      "update_todo",
+      "更新待办",
+      "修改指定待办的标题、完成状态、优先级、截止日期或标签。",
+      {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "待办 ID" },
+          title: { type: "string" },
+          done: { type: "boolean" },
+          priority: {
+            type: "string",
+            enum: ["none", "low", "medium", "high"],
+          },
+          dueDate: { type: "string", description: "YYYY-MM-DD 或空字符串" },
+          tags: { type: "array", items: { type: "string" } },
+        },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      async (params) => {
+        const patch: Parameters<typeof updateTodo>[1] = {};
+        if (Object.prototype.hasOwnProperty.call(params, "title")) {
+          patch.title = String(params.title ?? "");
+        }
+        if (Object.prototype.hasOwnProperty.call(params, "done")) {
+          patch.done = Boolean(params.done);
+        }
+        if (Object.prototype.hasOwnProperty.call(params, "priority")) {
+          patch.priority = ["none", "low", "medium", "high"].includes(
+            String(params.priority ?? ""),
+          )
+            ? (String(params.priority) as TodoPriority)
+            : "none";
+        }
+        if (Object.prototype.hasOwnProperty.call(params, "dueDate")) {
+          patch.dueDate = String(params.dueDate ?? "").trim();
+        }
+        if (Object.prototype.hasOwnProperty.call(params, "tags")) {
+          patch.tags = Array.isArray(params.tags)
+            ? params.tags.map((tag: unknown) => String(tag))
+            : [];
+        }
+        try {
+          const item = await updateTodo(String(params.id ?? ""), patch);
+          if (!item) {
+            return textResult(
+              `未找到待办：${String(params.id ?? "")}`,
+              { code: "todo_not_found" },
+              true,
+            );
+          }
+          return textResult(JSON.stringify({ ok: true, todo: item }));
+        } catch (error) {
+          return textResult(
+            error instanceof Error ? error.message : String(error),
+            {},
+            true,
+          );
+        }
+      },
+    ),
+    createTool(
+      "delete_todo",
+      "删除待办",
+      "删除指定待办。",
+      {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "待办 ID" },
+        },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      async (params) => {
+        await deleteTodo(String(params.id ?? ""));
+        return textResult(JSON.stringify({ ok: true, id: String(params.id ?? "") }));
+      },
+    ),
+    createTool(
+      "clear_completed_todos",
+      "清理已完成待办",
+      "删除所有已完成的待办，保留未完成项。",
+      emptyObjectSchema,
+      async () => {
+        const removed = await clearCompletedTodos();
+        return textResult(JSON.stringify({ ok: true, removed }));
+      },
+    ),
+    createTool(
+      "create_document_stickers",
+      "添加文档贴纸",
+      "在当前文档正文可见位置直接贴放自由贴纸，可带文字、表情和配色，之后用户可拖动、缩放和编辑；不会插入贴纸板。",
+      {
+        type: "object",
+        properties: {
+          stickers: {
+            type: "array",
+            description: "初始贴纸列表，可留空",
+            items: {
+              type: "object",
+              properties: {
+                text: { type: "string", description: "贴纸文字" },
+                emoji: {
+                  type: "string",
+                  description: "贴纸表情（兼容单表情参数）",
+                },
+                emojis: {
+                  type: "array",
+                  description: "固定在贴纸底部的表情列表，可多个，最多 8 个",
+                  items: { type: "string" },
+                },
+                color: {
+                  type: "string",
+                  enum: [
+                    "sun",
+                    "rose",
+                    "sky",
+                    "mint",
+                    "lilac",
+                    "paper",
+                    "coral",
+                    "sage",
+                    "cocoa",
+                  ],
+                },
+                pattern: {
+                  type: "string",
+                  description: "贴纸图案花色",
+                  enum: [
+                    "classic",
+                    "dotted",
+                    "striped",
+                    "checker",
+                    "notebook",
+                    "grid",
+                    "tape",
+                    "confetti",
+                    "stars",
+                    "hearts",
+                    "stitched",
+                    "waves",
+                  ],
+                },
+              },
+              additionalProperties: false,
+            },
+          },
+        },
+        additionalProperties: false,
+      },
+      async (params) => {
+        const bridge = getActiveDocumentBridge();
+        if (!bridge?.getSnapshot()) {
+          return textResult(
+            "当前没有打开的文档，请先打开或创建文档后再添加文档贴纸。",
+            {},
+            true,
+          );
+        }
+        const colors = [
+          "sun",
+          "rose",
+          "sky",
+          "mint",
+          "lilac",
+          "paper",
+          "coral",
+          "sage",
+          "cocoa",
+        ] as const;
+        const patterns = [
+          "classic",
+          "dotted",
+          "striped",
+          "checker",
+          "notebook",
+          "grid",
+          "tape",
+          "confetti",
+          "stars",
+          "hearts",
+          "stitched",
+          "waves",
+        ] as const;
+        const rawStickers = Array.isArray(params.stickers)
+          ? params.stickers.slice(0, 24)
+          : [];
+        const stickers = rawStickers.map((raw: Record<string, unknown>) => {
+          const hasEmojiConfig =
+            Array.isArray(raw?.emojis) || typeof raw?.emoji === "string";
+          const rawEmojis = Array.isArray(raw?.emojis)
+            ? raw.emojis
+            : typeof raw?.emoji === "string"
+              ? [raw.emoji]
+              : ["✨"];
+          const emojis = Array.from(
+            new Set(
+              rawEmojis
+                .map((item) =>
+                  String(item ?? "")
+                    .trim()
+                    .slice(0, 24),
+                )
+                .filter(Boolean),
+            ),
+          ).slice(0, 8);
+          return {
+            text: String(raw?.text ?? "").slice(0, 300),
+            emojis: hasEmojiConfig ? emojis : ["✨"],
+            color: colors.includes(
+              String(raw?.color ?? "") as (typeof colors)[number],
+            )
+              ? (String(raw.color) as (typeof colors)[number])
+              : undefined,
+            pattern: patterns.includes(
+              String(raw?.pattern ?? "") as (typeof patterns)[number],
+            )
+              ? (String(raw.pattern) as (typeof patterns)[number])
+              : undefined,
+          };
+        });
+        const result = bridge.insertBlock({
+          type: "stickers",
+          stickers,
+        });
+        return result.ok
+          ? textResult(
+              JSON.stringify({
+                ...result,
+                ok: true,
+                count: stickers.length,
+              }),
+            )
+          : textResult(result.message, {}, true);
+      },
+    ),
+    createTool(
       "write_agent_file",
       "写入本地文件",
       "把文本内容写入允许范围内的文件。默认只读；需要用户在 Agent 设置中显式开启写入权限，且写系统目录还需要危险范围权限。",
@@ -2491,6 +2880,7 @@ export function createBuiltinCapabilities(
       },
     ),
   ];
+  return capabilities.filter((capability) => capabilityAllowed(capability.name));
 }
 
 export function listBuiltinCapabilities(
@@ -2527,6 +2917,20 @@ export async function invokeBuiltinCapability(
     timeoutMs?: number;
   } = {},
 ): Promise<AgentToolResult<any>> {
+  const pluginId = pluginForAgentCapability(name);
+  if (
+    pluginId &&
+    !isPluginEnabled(
+      pluginId,
+      useAppStore.getState().settings.disabledPlugins,
+    )
+  ) {
+    return textResult(
+      `能力 ${name} 所属的插件已关闭。请先在设置 → 插件中启用后重试。`,
+      { capability: name, code: "plugin_disabled" },
+      true,
+    );
+  }
   const capability = createBuiltinCapabilities(options.skills ?? []).find(
     (item) => item.name === name,
   );

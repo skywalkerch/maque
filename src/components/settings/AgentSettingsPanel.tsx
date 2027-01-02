@@ -653,7 +653,7 @@ export function AgentSettingsPanel() {
         type={settings.agentFileScope === "system" ? "warning" : "info"}
         showIcon
         icon={<SafetyCertificateOutlined />}
-        message={
+        title={
           settings.agentFileScope === "system"
             ? "已开启系统目录危险权限"
             : "默认仅允许访问麻雀工作区（安全）"
@@ -893,7 +893,7 @@ export function OutboundMcpPanel() {
         <Alert
           type="info"
           showIcon
-          message="浏览器预览不启动本地监听"
+          title="浏览器预览不启动本地监听"
           description="请在打包后的麻雀桌面应用中使用对外 MCP 服务。"
         />
       )}
@@ -989,7 +989,7 @@ export function OutboundMcpPanel() {
       </div>
 
       {status?.error && (
-        <Alert type="error" showIcon message="MCP 服务启动失败" description={status.error} />
+        <Alert type="error" showIcon title="MCP 服务启动失败" description={status.error} />
       )}
 
       <div className="agent-settings-section-head">

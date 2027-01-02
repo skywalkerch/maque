@@ -69,6 +69,20 @@ export interface Memo {
   updatedAt: number;
 }
 
+export type TodoPriority = "none" | "low" | "medium" | "high";
+
+export interface TodoItem {
+  id: string;
+  title: string;
+  done: boolean;
+  priority: TodoPriority;
+  dueDate: string;
+  tags: string[];
+  createdAt: number;
+  updatedAt: number;
+  completedAt: number | null;
+}
+
 export type DataColumnType =
   | "text"
   | "longText"
@@ -325,6 +339,7 @@ export interface EditorSettings {
   outboundMcpEnabled: boolean;
   outboundMcpPort: number;
   outboundMcpToken: string;
+  disabledPlugins: string[];
   autoCheckUpdates: boolean;
   updateDownloadSource: UpdateDownloadSource;
   updateCustomMirror: string;
@@ -391,6 +406,7 @@ export type Navigation =
   | { type: "trash" }
   | { type: "books"; bookId?: string }
   | { type: "memos" }
+  | { type: "todos" }
   | { type: "databases"; tableId?: string }
   | { type: "graph" }
   | { type: "doc"; docId: string };

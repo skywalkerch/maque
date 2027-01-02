@@ -18,6 +18,7 @@ import {
   Info,
   Keyboard,
   LoaderCircle,
+  LayoutGrid,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -67,6 +68,9 @@ import { AGENT_SETTINGS_OPEN_EVENT } from "../lib/agent/events";
 import { ShortcutsPanel } from "./settings/ShortcutsPanel";
 import { AppearancePanel } from "./settings/AppearancePanel";
 import { ThemeEmblem } from "./ui/ThemeEmblem";
+import { PluginsPanel } from "./settings/PluginsPanel";
+import { useDisabledPlugins } from "../plugins/hooks";
+import { isPluginEnabled } from "../plugins/registry";
 
 function HighlightText({ text, query }: { text: string; query: string }) {
   const needle = query.trim();
@@ -168,6 +172,9 @@ function SearchModal({ onClose }: { onClose: () => void }) {
   const setSelectedMemo = useAppStore((state) => state.setSelectedMemo);
   const setSelectedDataTable = useAppStore((state) => state.setSelectedDataTable);
   const setNavigation = useAppStore((state) => state.setNavigation);
+  const disabledPlugins = useDisabledPlugins();
+  const memosEnabled = isPluginEnabled("memos", disabledPlugins);
+  const databasesEnabled = isPluginEnabled("databases", disabledPlugins);
   const [query, setQuery] = useState("");
   const [docResults, setDocResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -193,34 +200,38 @@ function SearchModal({ onClose }: { onClose: () => void }) {
           updatedAt: doc.updatedAt,
           icon: doc.icon,
         }));
-    const memoEntries: SearchEntry[] = memos.map((memo) => ({
-      key: `memo:${memo.id}`,
-      kind: "memo",
-      id: memo.id,
-      title: getMemoTitle(memo),
-      excerpt: makeExcerpt(markdownToPlainText(memo.content), 120),
-      meta: SEARCH_KIND_LABEL.memo,
-      updatedAt: memo.updatedAt,
-    }));
-    const tableEntries: SearchEntry[] = dataTables.map((table) => ({
-      key: `database:${table.id}`,
-      kind: "database",
-      id: table.id,
-      title: table.name || "未命名数据表",
-      excerpt: table.description,
-      meta: `${SEARCH_KIND_LABEL.database} · ${table.rows.length} 条记录`,
-      updatedAt: table.updatedAt,
-    }));
+    const memoEntries: SearchEntry[] = memosEnabled
+      ? memos.map((memo) => ({
+          key: `memo:${memo.id}`,
+          kind: "memo",
+          id: memo.id,
+          title: getMemoTitle(memo),
+          excerpt: makeExcerpt(markdownToPlainText(memo.content), 120),
+          meta: SEARCH_KIND_LABEL.memo,
+          updatedAt: memo.updatedAt,
+        }))
+      : [];
+    const tableEntries: SearchEntry[] = databasesEnabled
+      ? dataTables.map((table) => ({
+          key: `database:${table.id}`,
+          kind: "database",
+          id: table.id,
+          title: table.name || "未命名数据表",
+          excerpt: table.description,
+          meta: `${SEARCH_KIND_LABEL.database} · ${table.rows.length} 条记录`,
+          updatedAt: table.updatedAt,
+        }))
+      : [];
     return [...docEntries, ...memoEntries, ...tableEntries]
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 6);
-  }, [dataTables, documents, memos]);
+  }, [dataTables, databasesEnabled, documents, memos, memosEnabled]);
 
   const localEntries = useMemo<SearchEntry[]>(() => {
     const trimmed = query.trim().toLowerCase();
     if (!trimmed) return [];
     const entries: SearchEntry[] = [];
-    memos.forEach((memo) => {
+    if (memosEnabled) memos.forEach((memo) => {
       const title = getMemoTitle(memo);
       const plain = markdownToPlainText(memo.content);
       const tags = memo.tags.join(" ");
@@ -243,7 +254,7 @@ function SearchModal({ onClose }: { onClose: () => void }) {
         updatedAt: memo.updatedAt,
       });
     });
-    dataTables.forEach((table) => {
+    if (databasesEnabled) dataTables.forEach((table) => {
       const header = [
         table.name,
         table.description,
@@ -270,7 +281,7 @@ function SearchModal({ onClose }: { onClose: () => void }) {
       });
     });
     return entries;
-  }, [dataTables, memos, query]);
+  }, [dataTables, databasesEnabled, memos, memosEnabled, query]);
 
   const results = useMemo<SearchEntry[]>(() => {
     const trimmed = query.trim();
@@ -534,6 +545,14 @@ function TemplateModal({ onClose }: { onClose: () => void }) {
   const setNavigation = useAppStore((state) => state.setNavigation);
   const setOverlay = useAppStore((state) => state.setOverlay);
   const showToast = useAppStore((state) => state.showToast);
+  const disabledPlugins = useDisabledPlugins();
+  const memoPluginEnabled = isPluginEnabled("memos", disabledPlugins);
+  const databasePluginEnabled = isPluginEnabled("databases", disabledPlugins);
+  const availableTemplateKinds = TEMPLATE_KINDS.filter(
+    (item) =>
+      (item.value !== "memo" || memoPluginEnabled) &&
+      (item.value !== "datasheet" || databasePluginEnabled),
+  );
   const [kind, setKind] = useState<TemplateKind>("document");
   const [category, setCategory] = useState<string>("全部");
   const [selectedId, setSelectedId] = useState(DOCUMENT_TEMPLATES[0].id);
@@ -543,6 +562,17 @@ function TemplateModal({ onClose }: { onClose: () => void }) {
       : books[0]?.id ?? "",
   );
   const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (
+      (kind === "memo" && !memoPluginEnabled) ||
+      (kind === "datasheet" && !databasePluginEnabled)
+    ) {
+      setKind("document");
+      setCategory("全部");
+      setSelectedId(DOCUMENT_TEMPLATES[0].id);
+    }
+  }, [databasePluginEnabled, kind, memoPluginEnabled]);
 
   const categories =
     kind === "document"
@@ -734,7 +764,7 @@ function TemplateModal({ onClose }: { onClose: () => void }) {
       }
     >
       <div className="template-kind-tabs" role="tablist" aria-label="模板类型">
-        {TEMPLATE_KINDS.map((item) => {
+        {availableTemplateKinds.map((item) => {
           const Icon = item.icon;
           return (
             <button
@@ -865,6 +895,7 @@ function SettingRow({
 type SettingsTab =
   | "appearance"
   | "editor"
+  | "plugins"
   | "ai"
   | "mcp"
   | "shortcuts"
@@ -894,10 +925,18 @@ function SettingsModal({
   const [updateCustomMirror, setUpdateCustomMirror] = useState(
     settings.updateCustomMirror,
   );
+  const agentEnabled = isPluginEnabled("agent", settings.disabledPlugins);
+  const mcpEnabled = isPluginEnabled("outbound-mcp", settings.disabledPlugins);
 
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if ((tab === "ai" && !agentEnabled) || (tab === "mcp" && !mcpEnabled)) {
+      setTab("plugins");
+    }
+  }, [agentEnabled, mcpEnabled, tab]);
 
   useEffect(() => {
     setUpdateCustomMirror(settings.updateCustomMirror);
@@ -992,20 +1031,32 @@ function SettingsModal({
           </button>
           <button
             type="button"
-            className={cn(tab === "ai" && "active")}
-            onClick={() => setTab("ai")}
+            className={cn(tab === "plugins" && "active")}
+            onClick={() => setTab("plugins")}
           >
-            <Sparkles size={15} />
-            Agent
+            <LayoutGrid size={15} />
+            插件
           </button>
-          <button
-            type="button"
-            className={cn(tab === "mcp" && "active")}
-            onClick={() => setTab("mcp")}
-          >
-            <Globe size={15} />
-            MCP 服务
-          </button>
+          {agentEnabled && (
+            <button
+              type="button"
+              className={cn(tab === "ai" && "active")}
+              onClick={() => setTab("ai")}
+            >
+              <Sparkles size={15} />
+              Agent
+            </button>
+          )}
+          {mcpEnabled && (
+            <button
+              type="button"
+              className={cn(tab === "mcp" && "active")}
+              onClick={() => setTab("mcp")}
+            >
+              <Globe size={15} />
+              MCP 服务
+            </button>
+          )}
           <button
             type="button"
             className={cn(tab === "shortcuts" && "active")}
@@ -1116,11 +1167,15 @@ function SettingsModal({
             </>
           )}
 
-          {tab === "ai" && (
+          {tab === "plugins" && (
+            <PluginsPanel onOpenSettingsTab={(next) => setTab(next)} />
+          )}
+
+          {tab === "ai" && agentEnabled && (
             <AgentSettingsPanel />
           )}
 
-          {tab === "mcp" && (
+          {tab === "mcp" && mcpEnabled && (
             <OutboundMcpPanel />
           )}
 
@@ -1708,6 +1763,7 @@ export function OverlayHost() {
       const requested = detail?.tab;
       if (requested === "mcp") setSettingsTab("mcp");
       else if (requested === "agent" || requested === "ai") setSettingsTab("ai");
+      else if (requested === "plugins") setSettingsTab("plugins");
       else if (
         requested === "appearance" ||
         requested === "editor" ||

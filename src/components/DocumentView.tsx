@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import katex from "katex";
 import { Dropdown, Segmented, Select, type MenuProps } from "antd";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -30,8 +38,16 @@ import {
   StickyNote,
   Trash2,
 } from "./ui/icons";
-import { flushActiveEditor, jumpToHeading } from "../editor/bridge";
-import { markdownToPlainText } from "../lib/markdown";
+import {
+  flushActiveEditor,
+  getActiveDocumentBridge,
+  jumpToHeading,
+} from "../editor/bridge";
+import {
+  htmlToMarkdown,
+  markdownToHtml,
+  markdownToPlainText,
+} from "../lib/markdown";
 import {
   formatDateTime,
   formatRelativeTime,
@@ -293,6 +309,120 @@ export function DocumentView() {
   const panelVisible = isNarrowViewport ? narrowPanelOpen : rightPanelOpen;
   const [moveOpen, setMoveOpen] = useState(false);
   const [confirmTrash, setConfirmTrash] = useState(false);
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [sourceDraft, setSourceDraft] = useState("");
+  const [sourceApplying, setSourceApplying] = useState(false);
+  const sourcePreviewRef = useRef<HTMLDivElement | null>(null);
+  const deferredSourceDraft = useDeferredValue(sourceDraft);
+  const sourcePreviewHtml = useMemo(
+    () => markdownToHtml(deferredSourceDraft),
+    [deferredSourceDraft],
+  );
+  const applyMarkdownSource = () => {
+    if (sourceApplying) return;
+    const bridge = getActiveDocumentBridge();
+    if (!bridge) {
+      useAppStore
+        .getState()
+        .showToast("当前没有可编辑的文档", "error");
+      return;
+    }
+    setSourceApplying(true);
+    const result = bridge.applyEdit({
+      mode: "replace-document",
+      markdown: sourceDraft,
+    });
+    if (!result.ok) {
+      setSourceApplying(false);
+      useAppStore.getState().showToast(result.message, "error");
+      return;
+    }
+    void flushActiveEditor().finally(() => {
+      setSourceApplying(false);
+      setSourceOpen(false);
+      useAppStore
+        .getState()
+        .showToast("已从 Markdown 源码更新文档", "success");
+    });
+  };
+
+  useEffect(() => {
+    const root = sourcePreviewRef.current;
+    if (!sourceOpen || !root) return;
+    root
+      .querySelectorAll<HTMLElement>('[data-type="math-inline"], [data-type="math"]')
+      .forEach((element) => {
+        const raw = element.getAttribute("data-latex") ?? "";
+        let latex = raw;
+        try {
+          latex = decodeURIComponent(raw);
+        } catch {
+          // Keep the raw LaTeX text when the attribute is not encoded.
+        }
+        if (!latex.trim()) return;
+        try {
+          katex.render(latex, element, {
+            displayMode: element.getAttribute("data-type") === "math",
+            throwOnError: false,
+            strict: "ignore",
+          });
+        } catch {
+          // Leave the fallback LaTeX text visible for invalid formulas.
+        }
+      });
+    root
+      .querySelectorAll<HTMLElement>('[data-type="callout"]')
+      .forEach((element) => {
+        const rawTitle = element.getAttribute("data-title") ?? "";
+        let title = rawTitle;
+        try {
+          title = decodeURIComponent(rawTitle);
+        } catch {
+          // Keep the raw title when decoding fails.
+        }
+        if (!title.trim()) return;
+        const heading = document.createElement("div");
+        heading.className = "callout-preview-head";
+        heading.textContent = title;
+        element.prepend(heading);
+      });
+    root
+      .querySelectorAll<HTMLElement>('[data-type="details-block"]')
+      .forEach((element) => {
+        const rawSummary = element.getAttribute("data-summary") ?? "";
+        let summary = rawSummary;
+        try {
+          summary = decodeURIComponent(rawSummary);
+        } catch {
+          // Keep the raw summary when decoding fails.
+        }
+        const heading = document.createElement("div");
+        heading.className = "details-preview-head";
+        heading.textContent = summary.trim() || "详情";
+        element.prepend(heading);
+      });
+    root
+      .querySelectorAll<HTMLElement>('[data-type="emoji-row"]')
+      .forEach((element) => {
+        const raw = element.getAttribute("data-emojis") ?? "[]";
+        let decoded = raw;
+        try {
+          decoded = decodeURIComponent(raw);
+        } catch {
+          // Fall back to the raw attribute value.
+        }
+        try {
+          const emojis = JSON.parse(decoded) as unknown;
+          if (Array.isArray(emojis)) {
+            element.textContent = emojis
+              .map((item) => String(item ?? ""))
+              .join(" ");
+          }
+        } catch {
+          // Leave the empty row when the emoji list cannot be parsed.
+        }
+      });
+  }, [sourceOpen, sourcePreviewHtml]);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 1120px)");
@@ -308,6 +438,8 @@ export function DocumentView() {
   useEffect(() => {
     setMoveOpen(false);
     setConfirmTrash(false);
+    setSourceOpen(false);
+    setSourceApplying(false);
     setNarrowPanelOpen(false);
   }, [doc?.id]);
 
@@ -460,6 +592,11 @@ export function DocumentView() {
       icon: <FileUp size={15} />,
       label: "导入 Markdown",
     },
+    {
+      key: "markdown-source",
+      icon: <FileCode2 size={15} />,
+      label: "Markdown 源码与预览",
+    },
     { type: "divider" },
     {
       key: "trash",
@@ -496,6 +633,18 @@ export function DocumentView() {
       case "import-markdown":
         void importMarkdownAsDocument(doc.bookId, doc.parentId);
         break;
+      case "markdown-source": {
+        const snapshot = getActiveDocumentBridge()?.getSnapshot();
+        const markdown =
+          snapshot?.markdown ??
+          (doc.contentMarkdown?.trim()
+            ? doc.contentMarkdown
+            : htmlToMarkdown(doc.contentHtml || ""));
+        setSourceDraft(markdown);
+        setSourceApplying(false);
+        setSourceOpen(true);
+        break;
+      }
       case "trash":
         setConfirmTrash(true);
         break;
@@ -991,6 +1140,88 @@ export function DocumentView() {
       </div>
 
       {moveOpen && <MoveDialog doc={doc} onClose={() => setMoveOpen(false)} />}
+
+      {sourceOpen && (
+        <Modal
+          title="Markdown 源码"
+          subtitle="输入 Markdown，右侧实时预览；应用后会同步到当前文档。"
+          size="wide"
+          onClose={() => {
+            if (!sourceApplying) setSourceOpen(false);
+          }}
+          footer={
+            <>
+              <span className="markdown-source-footer-note">
+                Ctrl + Enter 应用
+              </span>
+              <button
+                type="button"
+                className="button"
+                disabled={sourceApplying}
+                onClick={() => setSourceOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                disabled={sourceApplying}
+                onClick={applyMarkdownSource}
+              >
+                {sourceApplying ? "正在应用…" : "应用到文档"}
+              </button>
+            </>
+          }
+        >
+          <div className="markdown-source-editor">
+            <section className="markdown-source-pane">
+              <header className="markdown-source-pane-head">
+                <span>Markdown</span>
+                <small>{sourceDraft.length.toLocaleString("zh-CN")} 字符</small>
+              </header>
+              <textarea
+                className="markdown-source-textarea"
+                value={sourceDraft}
+                spellCheck={false}
+                autoFocus
+                onChange={(event) => setSourceDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229
+                  ) {
+                    return;
+                  }
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (!sourceApplying) setSourceOpen(false);
+                  } else if (
+                    event.key === "Enter" &&
+                    (event.ctrlKey || event.metaKey)
+                  ) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    applyMarkdownSource();
+                  }
+                }}
+                aria-label="Markdown 源码"
+              />
+            </section>
+            <section className="markdown-source-pane preview">
+              <header className="markdown-source-pane-head">
+                <span>实时预览</span>
+                <small>所见即所得</small>
+              </header>
+              <div
+                ref={sourcePreviewRef}
+                className="tiptap-editor markdown-source-preview"
+                dangerouslySetInnerHTML={{ __html: sourcePreviewHtml }}
+              />
+            </section>
+          </div>
+        </Modal>
+      )}
 
       {confirmTrash && (
         <ConfirmDialog

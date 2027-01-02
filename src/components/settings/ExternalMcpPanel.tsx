@@ -271,7 +271,7 @@ function McpServerCard(props: {
             <Alert
               type="error"
               showIcon
-              message="连接失败"
+              title="连接失败"
               description={test.error}
             />
           )}

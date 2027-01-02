@@ -40,6 +40,7 @@ import {
   Plus,
   Redo2,
   Sigma,
+  Smile,
   SquareCode,
   Table2,
   Undo2,
@@ -48,6 +49,7 @@ import {
 import { cn } from "../../lib/utils";
 import type { OrderedListVisualStyle } from "../../editor/formatting";
 import { ColorControl } from "./ColorControl";
+import { usePluginEnabled } from "../../plugins/hooks";
 
 type AdaptiveSegment =
   | "painting"
@@ -235,6 +237,7 @@ export function EditorToolbar({
   onInsertLink,
   onInsertEmbed,
   onOpenDrawing,
+  onAddSticker,
 }: {
   editor: Editor;
   defaultFontSize: string;
@@ -242,8 +245,10 @@ export function EditorToolbar({
   onInsertLink: () => void;
   onInsertEmbed: () => void;
   onOpenDrawing: (kind: "board" | "mindmap") => void;
+  onAddSticker: () => void;
 }) {
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const stickersEnabled = usePluginEnabled("stickers");
   const fixedLeftRef = useRef<HTMLDivElement | null>(null);
   const colorControlsRef = useRef<HTMLDivElement | null>(null);
   const fixedRightRef = useRef<HTMLDivElement | null>(null);
@@ -277,6 +282,7 @@ export function EditorToolbar({
     selector: ({ editor: current }) => {
       const mathActive = current.isActive("math");
       const legacyMathActive = current.isActive("mathBlock");
+      const imageActive = current.isActive("image");
       const textStyle = current.getAttributes("textStyle");
       const highlight = current.getAttributes("highlight");
       const heading =
@@ -289,7 +295,9 @@ export function EditorToolbar({
           ? current.getAttributes("math")
           : legacyMathActive
             ? current.getAttributes("mathBlock")
-            : current.getAttributes("paragraph");
+            : imageActive
+              ? current.getAttributes("image")
+              : current.getAttributes("paragraph");
       const alignValue = String(blockAttributes.textAlign ?? "left");
       const align: AlignValue =
         alignValue === "center" ||
@@ -580,6 +588,21 @@ export function EditorToolbar({
     closeMenu();
   };
 
+  const stickerInsertItems: MenuProps["items"] = stickersEnabled
+    ? [
+        {
+          key: "sticker",
+          label: (
+            <RichMenuLabel
+              icon={<Smile size={15} />}
+              title="自由贴纸"
+              description="贴在正文任意位置，可自由移动和组合文字表情"
+            />
+          ),
+        },
+      ]
+    : [];
+
   const insertItems: MenuProps["items"] = [
     {
       key: "image",
@@ -672,6 +695,7 @@ export function EditorToolbar({
         />
       ),
     },
+    ...stickerInsertItems,
     {
       key: "divider",
       label: (
@@ -738,6 +762,9 @@ export function EditorToolbar({
         break;
       case "embed":
         onInsertEmbed();
+        break;
+      case "sticker":
+        onAddSticker();
         break;
       case "divider":
         editor.chain().focus().setHorizontalRule().run();

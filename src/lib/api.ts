@@ -158,6 +158,14 @@ export const api = {
     call<DocumentDetail>("restore_version", { versionId }),
   setSetting: (key: string, value: string) =>
     call<void>("set_setting", { key, value }),
+  getPluginData: (pluginId: string, key: string) =>
+    call<string | null>("get_plugin_data", { pluginId, key }),
+  setPluginData: (pluginId: string, key: string, value: string) =>
+    call<void>("set_plugin_data", { pluginId, key, value }),
+  deletePluginData: (pluginId: string, key: string) =>
+    call<void>("delete_plugin_data", { pluginId, key }),
+  listPluginData: (pluginId: string) =>
+    call<Record<string, string>>("list_plugin_data", { pluginId }),
   readTextFile: (path: string) =>
     call<string>("read_text_file", { path }),
   writeTextFile: (path: string, contents: string) =>

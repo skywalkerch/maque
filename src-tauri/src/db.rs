@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 type DbResult<T> = Result<T, String>;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 1;
+pub const CURRENT_SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
@@ -110,6 +110,17 @@ CREATE TABLE IF NOT EXISTS data_tables (
 );
 
 CREATE INDEX IF NOT EXISTS idx_data_tables_updated ON data_tables(updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS plugin_data (
+    plugin_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (plugin_id, key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_plugin_data_updated
+    ON plugin_data(plugin_id, updated_at DESC);
 "#;
 
 const SCHEMA_MIGRATIONS_SQL: &str = r#"
@@ -172,11 +183,32 @@ pub fn initialize_database_with_backup(
 
 type MigrationFn = fn(&Connection) -> DbResult<()>;
 
-const MIGRATIONS: &[(i64, &str, MigrationFn)] = &[(1, "initial_schema", migrate_initial_schema)];
+const MIGRATIONS: &[(i64, &str, MigrationFn)] = &[
+    (1, "initial_schema", migrate_initial_schema),
+    (2, "plugin_data", migrate_plugin_data),
+];
 
 fn migrate_initial_schema(conn: &Connection) -> DbResult<()> {
     conn.execute_batch(SCHEMA_SQL)
         .map_err(|err| format!("执行初始数据库结构迁移失败：{err}"))
+}
+
+fn migrate_plugin_data(conn: &Connection) -> DbResult<()> {
+    conn.execute_batch(
+        r#"
+CREATE TABLE IF NOT EXISTS plugin_data (
+    plugin_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (plugin_id, key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_plugin_data_updated
+    ON plugin_data(plugin_id, updated_at DESC);
+"#,
+    )
+    .map_err(|err| format!("执行插件数据表迁移失败：{err}"))
 }
 
 fn initialize_database_inner(
@@ -1105,6 +1137,71 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> DbResult<()> {
     )
     .map_err(|err| err.to_string())?;
     Ok(())
+}
+
+pub fn get_plugin_data(
+    conn: &Connection,
+    plugin_id: &str,
+    key: &str,
+) -> DbResult<Option<String>> {
+    conn.query_row(
+        "SELECT value FROM plugin_data WHERE plugin_id = ?1 AND key = ?2",
+        params![plugin_id, key],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|err| err.to_string())
+}
+
+pub fn set_plugin_data(
+    conn: &Connection,
+    plugin_id: &str,
+    key: &str,
+    value: &str,
+) -> DbResult<()> {
+    conn.execute(
+        "INSERT INTO plugin_data (plugin_id, key, value, updated_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(plugin_id, key) DO UPDATE SET
+             value = excluded.value,
+             updated_at = excluded.updated_at",
+        params![plugin_id, key, value, now_ms()],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+pub fn delete_plugin_data(
+    conn: &Connection,
+    plugin_id: &str,
+    key: &str,
+) -> DbResult<()> {
+    conn.execute(
+        "DELETE FROM plugin_data WHERE plugin_id = ?1 AND key = ?2",
+        params![plugin_id, key],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+pub fn list_plugin_data(
+    conn: &Connection,
+    plugin_id: &str,
+) -> DbResult<BTreeMap<String, String>> {
+    let mut stmt = conn
+        .prepare("SELECT key, value FROM plugin_data WHERE plugin_id = ?1 ORDER BY key")
+        .map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map(params![plugin_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|err| err.to_string())?;
+    let mut values = BTreeMap::new();
+    for row in rows {
+        let (key, value) = row.map_err(|err| err.to_string())?;
+        values.insert(key, value);
+    }
+    Ok(values)
 }
 
 pub fn bootstrap(conn: &Connection) -> DbResult<BootstrapPayload> {
@@ -2559,5 +2656,36 @@ mod tests {
             )
             .expect("count migration records");
         assert_eq!(recorded, 1);
+    }
+
+    #[test]
+    fn plugin_data_round_trips_by_plugin_and_key() {
+        let conn = test_connection();
+        assert_eq!(
+            get_plugin_data(&conn, "todos", "items").expect("read empty plugin data"),
+            None
+        );
+        set_plugin_data(&conn, "todos", "items", r#"[{"id":"1"}]"#)
+            .expect("write plugin data");
+        set_plugin_data(&conn, "todos", "view", "open")
+            .expect("write second plugin key");
+        set_plugin_data(&conn, "stickers", "items", "[]")
+            .expect("write another plugin");
+        assert_eq!(
+            get_plugin_data(&conn, "todos", "items").expect("read plugin data"),
+            Some(r#"[{"id":"1"}]"#.to_string())
+        );
+        let todos = list_plugin_data(&conn, "todos").expect("list plugin data");
+        assert_eq!(todos.len(), 2);
+        assert_eq!(todos.get("view").map(String::as_str), Some("open"));
+        delete_plugin_data(&conn, "todos", "view").expect("delete plugin key");
+        assert_eq!(
+            get_plugin_data(&conn, "todos", "view").expect("read deleted key"),
+            None
+        );
+        assert_eq!(
+            get_plugin_data(&conn, "stickers", "items").expect("other plugin kept"),
+            Some("[]".to_string())
+        );
     }
 }

@@ -5,14 +5,17 @@ import {
   restartOutboundMcp,
 } from "../../lib/agent/outboundMcp";
 import { useAppStore } from "../../store/useAppStore";
+import { usePluginEnabled } from "../../plugins/hooks";
 
 export function McpHost() {
   const enabled = useAppStore((state) => state.settings.outboundMcpEnabled);
   const port = useAppStore((state) => state.settings.outboundMcpPort);
   const token = useAppStore((state) => state.settings.outboundMcpToken);
+  const pluginEnabled = usePluginEnabled("outbound-mcp");
+  const active = pluginEnabled && enabled;
 
   useEffect(() => {
-    if (!isTauri) return;
+    if (!isTauri || !pluginEnabled) return;
     let dispose: (() => void) | null = null;
     let cancelled = false;
     void installOutboundMcpBridge()
@@ -25,15 +28,15 @@ export function McpHost() {
       cancelled = true;
       dispose?.();
     };
-  }, []);
+  }, [pluginEnabled]);
 
   useEffect(() => {
     if (!isTauri) return;
     const timer = window.setTimeout(() => {
-      void restartOutboundMcp(enabled, port, token).catch(() => undefined);
+      void restartOutboundMcp(active, port, token).catch(() => undefined);
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [enabled, port, token]);
+  }, [active, port, token]);
 
   return null;
 }

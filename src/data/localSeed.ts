@@ -17,6 +17,7 @@ export interface LocalDatabase {
   memos: Memo[];
   dataTables: DataTable[];
   settings: Record<string, string>;
+  pluginData: Record<string, Record<string, string>>;
 }
 
 interface SeedDocument {
@@ -197,6 +198,7 @@ export function createSeedDatabase(): LocalDatabase {
     memos: createSeedMemos(),
     dataTables: createSeedDataTables(),
     settings: {},
+    pluginData: {},
   };
 }
 

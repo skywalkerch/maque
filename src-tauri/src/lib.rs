@@ -204,6 +204,46 @@ fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Result
 }
 
 #[tauri::command]
+fn get_plugin_data(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    key: String,
+) -> Result<Option<String>, String> {
+    with_db(&state, |conn| db::get_plugin_data(conn, &plugin_id, &key))
+}
+
+#[tauri::command]
+fn set_plugin_data(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    with_db(&state, |conn| {
+        db::set_plugin_data(conn, &plugin_id, &key, &value)
+    })
+}
+
+#[tauri::command]
+fn delete_plugin_data(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    key: String,
+) -> Result<(), String> {
+    with_db(&state, |conn| {
+        db::delete_plugin_data(conn, &plugin_id, &key)
+    })
+}
+
+#[tauri::command]
+fn list_plugin_data(
+    state: State<'_, AppState>,
+    plugin_id: String,
+) -> Result<BTreeMap<String, String>, String> {
+    with_db(&state, |conn| db::list_plugin_data(conn, &plugin_id))
+}
+
+#[tauri::command]
 fn read_text_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|err| format!("读取文件失败：{err}"))
 }
@@ -337,6 +377,10 @@ pub fn run() {
             snapshot_document,
             restore_version,
             set_setting,
+            get_plugin_data,
+            set_plugin_data,
+            delete_plugin_data,
+            list_plugin_data,
             read_text_file,
             write_text_file,
             scan_agent_skills,

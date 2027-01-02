@@ -51,6 +51,10 @@ import {
   parseCustomThemes,
 } from "../theme/presets";
 import type { CodeFontFamilyId, FontFamilyId } from "../types";
+import {
+  isNavigationAllowed,
+  normalizeDisabledPlugins,
+} from "../plugins/registry";
 
 export type OverlayName =
   | "search"
@@ -107,6 +111,7 @@ const DEFAULT_SETTINGS: EditorSettings = {
   outboundMcpEnabled: false,
   outboundMcpPort: 37821,
   outboundMcpToken: "",
+  disabledPlugins: [],
   autoCheckUpdates: true,
   updateDownloadSource: "auto",
   updateCustomMirror: "",
@@ -280,6 +285,7 @@ function parseSettings(raw: Record<string, string>): EditorSettings {
         : DEFAULT_SETTINGS.outboundMcpPort,
     outboundMcpToken:
       raw.outboundMcpToken?.trim() ?? DEFAULT_SETTINGS.outboundMcpToken,
+    disabledPlugins: normalizeDisabledPlugins(raw.disabledPlugins),
     autoCheckUpdates:
       raw.autoCheckUpdates === undefined
         ? DEFAULT_SETTINGS.autoCheckUpdates
@@ -316,6 +322,7 @@ function readPersistedSession(): PersistedSession | null {
       "trash",
       "books",
       "memos",
+      "todos",
       "databases",
       "graph",
       "doc",
@@ -627,6 +634,11 @@ export const useAppStore = create<AppState>((set, get) => ({
           : { type: "databases" };
       } else {
         restoredNavigation = savedNavigation;
+      }
+      if (!isNavigationAllowed(restoredNavigation, settings.disabledPlugins)) {
+        restoredNavigation = welcome
+          ? { type: "doc", docId: welcome.id }
+          : { type: "home" };
       }
       const restoredBookId =
         restoredNavigation.type === "books"
@@ -1337,6 +1349,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
 
   setNavigation: (navigation) => {
+    if (!isNavigationAllowed(navigation, get().settings.disabledPlugins)) {
+      get().showToast("该功能对应的插件已关闭，可在设置 → 插件中重新启用");
+      return;
+    }
     const apply = () => set({ navigation, overlay: null });
     if (navigation.type !== "doc") {
       void flushPendingEditors().finally(apply);
@@ -1370,10 +1386,21 @@ export const useAppStore = create<AppState>((set, get) => ({
   setOverlay: (overlay) => set({ overlay }),
 
   updateSetting: async (key, value) => {
-    set((state) => ({
-      settings: { ...state.settings, [key]: value },
-      ...(key === "showOutline" ? { rightPanelOpen: Boolean(value) } : {}),
-    }));
+    set((state) => {
+      const nextSettings = { ...state.settings, [key]: value };
+      const nextDisabled =
+        key === "disabledPlugins"
+          ? normalizeDisabledPlugins(value)
+          : state.settings.disabledPlugins;
+      return {
+        settings: nextSettings,
+        ...(key === "showOutline" ? { rightPanelOpen: Boolean(value) } : {}),
+        ...(key === "disabledPlugins" &&
+        !isNavigationAllowed(state.navigation, nextDisabled)
+          ? { navigation: { type: "home" } as Navigation }
+          : {}),
+      };
+    });
     try {
       await api.setSetting(
         key,

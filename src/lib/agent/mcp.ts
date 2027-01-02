@@ -126,7 +126,7 @@ async function ensureHttpSession(
       params: {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: {},
-        clientInfo: { name: "maque", version: "0.3.2" },
+        clientInfo: { name: "maque", version: "0.4.0" },
       },
     },
     { signal },
@@ -211,7 +211,7 @@ async function stdioRpc(
       params: {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: {},
-        clientInfo: { name: "maque", version: "0.3.2" },
+        clientInfo: { name: "maque", version: "0.4.0" },
       },
     },
     { jsonrpc: "2.0", method: "notifications/initialized" },

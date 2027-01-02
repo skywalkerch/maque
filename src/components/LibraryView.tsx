@@ -27,6 +27,8 @@ import type { DocumentSummary } from "../types";
 import { cn } from "../lib/utils";
 import { AppIcon } from "./ui/Icon";
 import { ConfirmDialog } from "./ui/Modal";
+import { useDisabledPlugins } from "../plugins/hooks";
+import { isPluginEnabled } from "../plugins/registry";
 
 function greeting() {
   const hour = new Date().getHours();
@@ -210,6 +212,10 @@ export function LibraryView() {
   const deletePermanently = useAppStore(
     (state) => state.deletePermanently,
   );
+  const disabledPlugins = useDisabledPlugins();
+  const memoEnabled = isPluginEnabled("memos", disabledPlugins);
+  const databaseEnabled = isPluginEnabled("databases", disabledPlugins);
+  const graphEnabled = isPluginEnabled("graph", disabledPlugins);
   const [confirmDelete, setConfirmDelete] = useState<{
     kind: "one" | "all";
     id?: string;
@@ -354,14 +360,16 @@ export function LibraryView() {
                   <FileUp size={16} />
                   导入 Markdown
                 </button>
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => setNavigation({ type: "graph" })}
-                >
-                  <Network size={16} />
-                  知识图谱
-                </button>
+                {graphEnabled && (
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => setNavigation({ type: "graph" })}
+                  >
+                    <Network size={16} />
+                    知识图谱
+                  </button>
+                )}
               </div>
             </section>
 
@@ -392,32 +400,36 @@ export function LibraryView() {
                   <span>知识库</span>
                 </div>
               </button>
-              <button
-                type="button"
-                className="stat-card"
-                onClick={() => setNavigation({ type: "memos" })}
-              >
-                <span className="stat-icon green">
-                  <StickyNote size={19} />
-                </span>
-                <div>
-                  <strong>{memos.length}</strong>
-                  <span>小记</span>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="stat-card"
-                onClick={() => setNavigation({ type: "databases" })}
-              >
-                <span className="stat-icon blue">
-                  <Database size={19} />
-                </span>
-                <div>
-                  <strong>{dataTables.length}</strong>
-                  <span>多维表格</span>
-                </div>
-              </button>
+              {memoEnabled && (
+                <button
+                  type="button"
+                  className="stat-card"
+                  onClick={() => setNavigation({ type: "memos" })}
+                >
+                  <span className="stat-icon green">
+                    <StickyNote size={19} />
+                  </span>
+                  <div>
+                    <strong>{memos.length}</strong>
+                    <span>小记</span>
+                  </div>
+                </button>
+              )}
+              {databaseEnabled && (
+                <button
+                  type="button"
+                  className="stat-card"
+                  onClick={() => setNavigation({ type: "databases" })}
+                >
+                  <span className="stat-icon blue">
+                    <Database size={19} />
+                  </span>
+                  <div>
+                    <strong>{dataTables.length}</strong>
+                    <span>多维表格</span>
+                  </div>
+                </button>
+              )}
               <button
                 type="button"
                 className="stat-card"

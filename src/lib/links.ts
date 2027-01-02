@@ -51,6 +51,18 @@ export function extractLinksFromHtml(
     "data-doc-title",
   );
   collect(
+    '[data-type="wiki-link"][data-doc-id]',
+    "doc",
+    "data-doc-id",
+    "data-doc-title",
+  );
+  collect(
+    '[data-type="wiki-embed"][data-doc-id]',
+    "doc",
+    "data-doc-id",
+    "data-doc-title",
+  );
+  collect(
     '[data-type="memo-block"][data-memo-id]',
     "memo",
     "data-memo-id",

@@ -9,14 +9,18 @@ import { createPortal } from "react-dom";
 import { Input, type InputRef } from "antd";
 import { AnimatePresence, motion } from "motion/react";
 import { TWEEN_EXIT, TWEEN_FAST } from "../../lib/motion";
-import { FileText, Search, StickyNote } from "../ui/icons";
+import { FileText, Image, Search, StickyNote } from "../ui/icons";
 import type { Editor } from "@tiptap/react";
 import { getCaretCoords } from "../../editor/caret";
 import { useAppStore } from "../../store/useAppStore";
 import { getMemoTitle, makeExcerpt } from "../../lib/utils";
 import { markdownToPlainText } from "../../lib/markdown";
+import { useDisabledPlugins } from "../../plugins/hooks";
+import { isPluginEnabled } from "../../plugins/registry";
+import { isImageWikiTarget } from "../../lib/wiki";
 
-type ContentKind = "doc" | "memo";
+type ContentKind = "doc" | "memo" | "image";
+type ContentPickerMode = "reference" | "mention" | "wiki" | "embed";
 
 interface PickerEntry {
   key: string;
@@ -37,7 +41,7 @@ export function ContentPicker({
 }: {
   editor: Editor;
   open: boolean;
-  mode: "reference" | "mention";
+  mode: ContentPickerMode;
   onClose: (refocusEditor?: boolean) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -53,10 +57,17 @@ export function ContentPicker({
   const documents = useAppStore((state) => state.documents);
   const memos = useAppStore((state) => state.memos);
   const currentDocId = useAppStore((state) => state.document?.id ?? null);
+  const disabledPlugins = useDisabledPlugins();
+  const memosEnabled = isPluginEnabled("memos", disabledPlugins);
 
   const entries = useMemo<PickerEntry[]>(() => {
     const docEntries: PickerEntry[] = documents
-      .filter((doc) => !doc.isDeleted && doc.id !== currentDocId)
+      .filter(
+        (doc) =>
+          !doc.isDeleted &&
+          ((mode !== "reference" && mode !== "mention") ||
+            doc.id !== currentDocId),
+      )
       .sort((left, right) => right.updatedAt - left.updatedAt)
       .map((doc) => ({
         key: `doc-${doc.id}`,
@@ -68,28 +79,48 @@ export function ContentPicker({
         updatedAt: doc.updatedAt,
         bookName: doc.bookName,
       }));
-    const memoEntries: PickerEntry[] = [...memos]
-      .sort((left, right) => right.updatedAt - left.updatedAt)
-      .map((memo) => {
-        const plain = markdownToPlainText(memo.content);
-        return {
-          key: `memo-${memo.id}`,
-          kind: "memo",
-          id: memo.id,
-          title: getMemoTitle(memo),
-          subtitle: memo.tags.length ? `小记 · ${memo.tags.join(" ")}` : "小记",
-          excerpt: makeExcerpt(plain, 80),
-          updatedAt: memo.updatedAt,
-        };
-      });
+    const includeMemos =
+      memosEnabled && (mode === "reference" || mode === "mention");
+    const memoEntries: PickerEntry[] = includeMemos
+      ? [...memos]
+          .sort((left, right) => right.updatedAt - left.updatedAt)
+          .map((memo) => {
+            const plain = markdownToPlainText(memo.content);
+            return {
+              key: `memo-${memo.id}`,
+              kind: "memo",
+              id: memo.id,
+              title: getMemoTitle(memo),
+              subtitle: memo.tags.length
+                ? `小记 · ${memo.tags.join(" ")}`
+                : "小记",
+              excerpt: makeExcerpt(plain, 80),
+              updatedAt: memo.updatedAt,
+            };
+          })
+      : [];
     return [...docEntries, ...memoEntries];
-  }, [currentDocId, documents, memos]);
+  }, [currentDocId, documents, memos, memosEnabled, mode]);
 
   const keyword = query.trim().toLowerCase();
   const filtered = useMemo(() => {
-    if (!keyword) return entries.slice(0, 24);
+    const imageEntry: PickerEntry[] =
+      mode === "embed" && isImageWikiTarget(query.trim())
+        ? [
+            {
+              key: "embed-image-url",
+              kind: "image",
+              id: query.trim(),
+              title: "嵌入图片",
+              subtitle: "按图片地址嵌入",
+              excerpt: query.trim(),
+              updatedAt: Date.now(),
+            },
+          ]
+        : [];
+    if (!keyword) return [...imageEntry, ...entries].slice(0, 24);
     const tokens = keyword.split(/\s+/).filter(Boolean);
-    return entries
+    const matches = entries
       .filter((entry) => {
         const haystack = [
           entry.title,
@@ -103,16 +134,23 @@ export function ContentPicker({
         return tokens.every((token) => haystack.includes(token));
       })
       .slice(0, 24);
-  }, [entries, keyword]);
+    return [...imageEntry, ...matches].slice(0, 24);
+  }, [entries, keyword, mode, query]);
 
   const grouped = useMemo(() => {
     const docs = filtered.filter((entry) => entry.kind === "doc");
     const notes = filtered.filter((entry) => entry.kind === "memo");
+    const images = filtered.filter((entry) => entry.kind === "image");
+    if (mode === "wiki" || mode === "embed") {
+      return [{ title: "文档", entries: [...images, ...docs] }].filter(
+        (section) => section.entries.length > 0,
+      );
+    }
     return [
-      { title: "文档", entries: docs },
+      { title: "文档", entries: [...images, ...docs] },
       { title: "小记", entries: notes },
     ].filter((section) => section.entries.length > 0);
-  }, [filtered]);
+  }, [filtered, mode]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -195,6 +233,73 @@ export function ContentPicker({
     if (!entry) return;
     const insertAt = editor.state.selection.to;
     onClose(false);
+    if (mode === "wiki") {
+      if (entry.kind !== "doc") return;
+      const wikiLink = {
+        type: "wikiLink",
+        attrs: {
+          target: entry.title,
+          label: entry.title,
+          targetId: entry.id,
+          targetTitle: entry.title,
+        },
+      };
+      const inline = [wikiLink, { type: "text", text: " " }];
+      const { $from } = editor.state.selection;
+      if ($from.parent.inlineContent) {
+        editor.chain().focus().insertContent(inline).run();
+      } else {
+        editor
+          .chain()
+          .focus()
+          .insertContentAt(insertAt, {
+            type: "paragraph",
+            content: inline,
+          })
+          .run();
+      }
+      return;
+    }
+    if (mode === "embed") {
+      if (entry.kind === "doc") {
+        editor
+          .chain()
+          .focus()
+          .insertContentAt(insertAt, {
+            type: "wikiEmbed",
+            attrs: {
+              target: entry.title,
+              label: "",
+              targetId: entry.id,
+              targetTitle: entry.title,
+              kind: "doc",
+              src: "",
+              width: 0,
+              height: 0,
+            },
+          })
+          .run();
+      } else if (entry.kind === "image") {
+        editor
+          .chain()
+          .focus()
+          .insertContentAt(insertAt, {
+            type: "wikiEmbed",
+            attrs: {
+              target: entry.id,
+              label: "",
+              targetId: "",
+              targetTitle: "",
+              kind: "image",
+              src: entry.id,
+              width: 0,
+              height: 0,
+            },
+          })
+          .run();
+      }
+      return;
+    }
     if (mode === "reference") {
       if (entry.kind === "doc") {
         editor
@@ -262,7 +367,15 @@ export function ContentPicker({
           className="command-palette command-palette-v2 content-picker"
           role="dialog"
           aria-modal="false"
-          aria-label={mode === "mention" ? "提及内容" : "插入知识库内容"}
+          aria-label={
+            mode === "mention"
+              ? "提及内容"
+              : mode === "wiki"
+                ? "插入双链"
+                : mode === "embed"
+                  ? "插入嵌入"
+                  : "插入知识库内容"
+          }
           style={{
             left: position.left,
             top: position.top,
@@ -316,16 +429,32 @@ export function ContentPicker({
               placeholder={
                 mode === "mention"
                   ? "搜索要提及的文档或小记…"
-                  : "搜索要引用的知识库内容…"
+                  : mode === "wiki"
+                    ? "搜索要链接的文档…"
+                    : mode === "embed"
+                      ? "搜索要嵌入的文档，或输入图片地址…"
+                      : "搜索要引用的知识库内容…"
               }
               aria-label={
-                mode === "mention" ? "搜索提及内容" : "搜索知识库内容"
+                mode === "mention"
+                  ? "搜索提及内容"
+                  : mode === "wiki"
+                    ? "搜索双链文档"
+                    : mode === "embed"
+                      ? "搜索嵌入内容"
+                      : "搜索知识库内容"
               }
               autoComplete="off"
               spellCheck={false}
             />
             <span className="content-picker-hint">
-              {mode === "mention" ? "@" : "/yq"}
+              {mode === "mention"
+                ? "@"
+                : mode === "wiki"
+                  ? "/sl"
+                  : mode === "embed"
+                    ? "/qrd"
+                    : "/yq"}
             </span>
           </div>
           <div
@@ -366,6 +495,8 @@ export function ContentPicker({
                           <span className="command-palette-icon">
                             {entry.kind === "doc" ? (
                               <FileText size={17} />
+                            ) : entry.kind === "image" ? (
+                              <Image size={17} />
                             ) : (
                               <StickyNote size={17} />
                             )}
@@ -385,8 +516,18 @@ export function ContentPicker({
             ) : (
               <div className="command-palette-empty">
                 <Search size={20} />
-                <strong>没有找到可引用的内容</strong>
-                <span>试试文档标题、小记标签或关键词</span>
+                <strong>
+                  {mode === "wiki"
+                    ? "没有找到可链接的文档"
+                    : mode === "embed"
+                      ? "没有找到可嵌入的内容"
+                      : "没有找到可引用的内容"}
+                </strong>
+                <span>
+                  {mode === "embed"
+                    ? "试试文档标题，或输入以图片后缀结尾的地址"
+                    : "试试文档标题、小记标签或关键词"}
+                </span>
               </div>
             )}
           </div>
@@ -398,7 +539,13 @@ export function ContentPicker({
             </span>
             <span>
               <kbd>Enter</kbd>
-              {mode === "mention" ? "提及" : "引用"}
+              {mode === "mention"
+                ? "提及"
+                : mode === "wiki"
+                  ? "插入双链"
+                  : mode === "embed"
+                    ? "嵌入"
+                    : "引用"}
             </span>
             <span>
               <kbd>Esc</kbd>
