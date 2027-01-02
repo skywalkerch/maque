@@ -61,6 +61,7 @@ import {
   Subscript,
   Superscript,
   SizedImage,
+  WhiteboardBlock,
   WikiEmbed,
   WikiLink,
 } from "../../editor/extensions";
@@ -80,6 +81,7 @@ import {
   type DrawingKind,
   type DrawingEditDetail,
   type EmbedEditDetail,
+  type WhiteboardEditDetail,
 } from "../../editor/bridge";
 import { api } from "../../lib/api";
 import {
@@ -124,6 +126,7 @@ import {
 import { CommandPalette } from "./CommandPalette";
 import { ContentPicker } from "./ContentPicker";
 import { DrawingModal, preloadDrawingCanvas } from "./DrawingModal";
+import { WhiteboardModal } from "./WhiteboardModal";
 import { EmojiPicker } from "./EmojiPicker";
 import { openAgentChat } from "../../lib/agent/events";
 import { matchesBinding, shortcutFor } from "../../lib/shortcuts";
@@ -217,6 +220,7 @@ const EDITOR_EXTENSIONS = [
   MultiTabCodeBlock.configure({ lowlight: codeLowlight }),
   Callout,
   DrawingBlock,
+  WhiteboardBlock,
   DiagramBlock,
   EmojiRow,
   DetailsBlock,
@@ -258,6 +262,14 @@ type EditorDialogState =
       mode: "insert" | "edit";
       pos?: number;
       drawingKind: DrawingKind;
+      scene: string;
+      svg: string;
+      title: string;
+    }
+  | {
+      kind: "whiteboard";
+      mode: "insert" | "edit";
+      pos?: number;
       scene: string;
       svg: string;
       title: string;
@@ -976,6 +988,16 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
           },
         };
         label = block.kind === "mindmap" ? "思维导图" : "画板";
+      } else if (block.type === "whiteboard") {
+        content = {
+          type: "whiteboardBlock",
+          attrs: {
+            title: block.title?.trim() || "自由画板",
+            scene: block.scene,
+            svg: block.svg ?? "",
+          },
+        };
+        label = "自由画板";
       } else if (block.type === "image") {
         if (!block.src.trim()) return { ok: false, message: "图片地址不能为空" };
         content = {
@@ -1169,11 +1191,24 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
         },
       });
     };
+    const handleWhiteboard = (event: Event) => {
+      const detail = (event as CustomEvent<WhiteboardEditDetail>).detail;
+      setDialog({
+        kind: "whiteboard",
+        mode: detail.mode,
+        pos: detail.pos,
+        scene: detail.scene,
+        svg: detail.svg,
+        title: detail.title,
+      });
+    };
     window.addEventListener("maque:drawing-editor", handleDrawing);
     window.addEventListener("maque:embed-editor", handleEmbed);
+    window.addEventListener("maque:whiteboard-editor", handleWhiteboard);
     return () => {
       window.removeEventListener("maque:drawing-editor", handleDrawing);
       window.removeEventListener("maque:embed-editor", handleEmbed);
+      window.removeEventListener("maque:whiteboard-editor", handleWhiteboard);
     };
   }, []);
 
@@ -1378,6 +1413,59 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
       .run();
   }, []);
 
+  const handleWhiteboardSave = (result: {
+    scene: string;
+    svg: string;
+    title: string;
+  }) => {
+    const currentEditor = editorRef.current;
+    if (!currentEditor) return;
+    if (
+      dialog?.kind === "whiteboard" &&
+      dialog.mode === "edit" &&
+      typeof dialog.pos === "number"
+    ) {
+      const position = dialog.pos;
+      currentEditor
+        .chain()
+        .focus()
+        .command(({ tr }) => {
+          const target = tr.doc.nodeAt(position);
+          if (!target || target.type.name !== "whiteboardBlock") return false;
+          tr.setNodeMarkup(position, undefined, result);
+          return true;
+        })
+        .run();
+    } else {
+      const insertAt =
+        dialog?.kind === "whiteboard" && typeof dialog.pos === "number"
+          ? dialog.pos
+          : currentEditor.state.selection.to;
+      currentEditor
+        .chain()
+        .focus()
+        .insertContentAt(insertAt, {
+          type: "whiteboardBlock",
+          attrs: result,
+        })
+        .run();
+    }
+    setDialog(null);
+  };
+
+  const openWhiteboard = useCallback(() => {
+    const currentEditor = editorRef.current;
+    if (!currentEditor) return;
+    setDialog({
+      kind: "whiteboard",
+      mode: "insert",
+      pos: currentEditor.state.selection.to,
+      scene: "",
+      svg: "",
+      title: "未命名画板",
+    });
+  }, []);
+
   const openAiPanel = useCallback(() => {
     openAgentChat();
   }, []);
@@ -1567,6 +1655,7 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
                 })
               }
               onOpenDrawing={openDrawing}
+              onOpenWhiteboard={openWhiteboard}
               onAddSticker={() => handleAddDocumentSticker()}
             />
             {!dialog &&
@@ -1632,6 +1721,7 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
                 })
               }
               onOpenDrawing={openDrawing}
+              onOpenWhiteboard={openWhiteboard}
               onAddSticker={() => handleAddDocumentSticker()}
               onOpenAi={openAiPanel}
               onInsertGallery={(variant) => void handleInsertGallery(variant)}
@@ -1692,6 +1782,16 @@ export function DocumentEditor({ doc }: { doc: DocumentDetail }) {
           title={dialog.title}
           onClose={() => setDialog(null)}
           onSave={handleDrawingSave}
+        />
+      )}
+
+      {dialog?.kind === "whiteboard" && (
+        <WhiteboardModal
+          scene={dialog.scene}
+          svg={dialog.svg}
+          title={dialog.title}
+          onClose={() => setDialog(null)}
+          onSave={handleWhiteboardSave}
         />
       )}
 

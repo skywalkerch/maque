@@ -754,6 +754,22 @@ select {
   background: var(--brand-hover);
 }
 
+.new-doc-button.import-doc-button {
+  color: var(--text-secondary);
+  background: var(--bg-muted);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.new-doc-button.import-doc-button:hover {
+  color: var(--brand-hover);
+  background: var(--bg-elevated);
+  border-color: var(--brand-border);
+  transform: none;
+  filter: none;
+  box-shadow: var(--shadow-sm);
+}
+
 .sidebar-nav {
   display: flex;
   flex-direction: column;

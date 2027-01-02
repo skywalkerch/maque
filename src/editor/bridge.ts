@@ -60,6 +60,14 @@ export interface DrawingEditDetail {
   title: string;
 }
 
+export interface WhiteboardEditDetail {
+  mode: "insert" | "edit";
+  pos?: number;
+  scene: string;
+  svg: string;
+  title: string;
+}
+
 export interface EmbedEditDetail {
   pos: number;
   url: string;
@@ -81,6 +89,14 @@ export function requestDrawingEditor(detail: DrawingEditDetail) {
 export function requestEmbedEditor(detail: EmbedEditDetail) {
   window.dispatchEvent(
     new CustomEvent<EmbedEditDetail>("maque:embed-editor", {
+      detail,
+    }),
+  );
+}
+
+export function requestWhiteboardEditor(detail: WhiteboardEditDetail) {
+  window.dispatchEvent(
+    new CustomEvent<WhiteboardEditDetail>("maque:whiteboard-editor", {
       detail,
     }),
   );
@@ -116,6 +132,12 @@ export type AgentBlockSpec =
       kind: DrawingKind;
       title: string;
       scene: string;
+    }
+  | {
+      type: "whiteboard";
+      title?: string;
+      scene: string;
+      svg?: string;
     }
   | {
       type: "stickers" | "stickerBoard";

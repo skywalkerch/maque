@@ -10,6 +10,8 @@ import {
   Star,
   StickyNote,
   Trash2,
+  BookOpen,
+  PencilRuler,
 } from "../components/ui/icons";
 import type { PluginId } from "./manifests";
 import { BUILTIN_PLUGINS } from "./manifests";
@@ -33,6 +35,8 @@ const ICONS: Record<Navigation["type"], NavigationContribution["icon"]> = {
   todos: ListTodo,
   databases: Database,
   graph: Network,
+  wiki: BookOpen,
+  whiteboard: PencilRuler,
   recent: Clock3,
   favorites: Star,
   trash: Trash2,

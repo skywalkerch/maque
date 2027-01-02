@@ -168,6 +168,8 @@ export const api = {
     call<Record<string, string>>("list_plugin_data", { pluginId }),
   readTextFile: (path: string) =>
     call<string>("read_text_file", { path }),
+  readBinaryFile: (path: string, maxBytes?: number) =>
+    call<number[]>("read_binary_file", { path, maxBytes }),
   writeTextFile: (path: string, contents: string) =>
     call<void>("write_text_file", { path, contents }),
   scanAgentSkills: () => call<AgentSkill[]>("scan_agent_skills"),

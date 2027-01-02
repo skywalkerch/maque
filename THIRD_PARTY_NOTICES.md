@@ -2,7 +2,7 @@
 
 麻雀（Maque）自身的界面设计、图标、文案与源代码为项目原创内容，不在此清单范围内。本项目不包含任何第三方产品的品牌素材、私有资源、截图或缓存提取文件。
 
-以下清单记录随应用分发或参与构建的第三方软件组件、字体与开发工具。各组件版权归其各自作者所有，并按其各自许可证使用。版本以 `bun.lock`、`package.json`、`src-tauri/Cargo.lock` 与 `src-tauri/Cargo.toml` 为准，核对日期为 2026-12-31。
+以下清单记录随应用分发或参与构建的第三方软件组件、字体与开发工具。各组件版权归其各自作者所有，并按其各自许可证使用。版本以 `bun.lock`、`package.json`、`src-tauri/Cargo.lock` 与 `src-tauri/Cargo.toml` 为准，核对日期为 2027-01-02。
 
 ## 素材审计结果
 
@@ -20,16 +20,21 @@
 | `@fontsource-variable/noto-sans-sc` | 6.0.1 | OFL-1.1 | https://github.com/fontsource/font-files |
 | `@fontsource-variable/outfit` | 6.0.0 | OFL-1.1 | https://github.com/fontsource/font-files |
 | `@ant-design/icons` | 6.3.4 | MIT | https://github.com/ant-design/ant-design-icons |
+| `@earendil-works/pi-agent-core` | 1.12.0 | MIT | https://github.com/earendil-works/pi-mono |
+| `@earendil-works/pi-ai` | 1.12.0 | MIT | https://github.com/earendil-works/pi-mono |
+| `@excalidraw/excalidraw` | 0.18.1 | MIT | https://github.com/excalidraw/excalidraw |
 | `@tauri-apps/api` | 2.13.0 | Apache-2.0 OR MIT | https://github.com/tauri-apps/tauri |
 | `@tauri-apps/plugin-dialog` | 2.9.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
 | `@tauri-apps/plugin-opener` | 2.7.3 | MIT OR Apache-2.0 | https://github.com/tauri-apps/plugins-workspace |
 | `@tiptap/core`、`@tiptap/pm`、`@tiptap/react`、`@tiptap/starter-kit` 及所选 `@tiptap/extension-*` 扩展共 17 个直接声明的包 | 3.35.3 | MIT | https://github.com/ueberdosis/tiptap |
 | `antd` | 6.7.5 | MIT | https://github.com/ant-design/ant-design |
 | `clsx` | 2.1.1 | MIT | https://github.com/lukeed/clsx |
+| `dayjs` | 1.11.23 | MIT | https://github.com/iamkun/dayjs |
 | `dompurify` | 3.5.2 | MPL-2.0 OR Apache-2.0（本项目按 Apache-2.0 使用） | https://github.com/cure53/DOMPurify |
 | `emoji-picker-react` | 5.8.1 | MIT | https://github.com/ealush/emoji-picker-react |
 | `katex` | 0.19.4 | MIT | https://github.com/KaTeX/KaTeX |
 | `lowlight` | 3.3.0 | MIT | https://github.com/wooorm/lowlight |
+| `mammoth` | 1.13.1 | BSD-2-Clause | https://github.com/mwilliamson/mammoth.js |
 | `marked` | 18.4.5 | MIT | https://github.com/markedjs/marked |
 | `mermaid` | 13.0.0 | MIT | https://github.com/mermaid-js/mermaid |
 | `motion` | 15.0.3 | MIT | https://github.com/motiondivision/motion |
@@ -42,8 +47,8 @@
 
 说明：
 
-- 前端安装树共约 220 个包，均为 MIT、ISC、Apache-2.0、BSD-2-Clause、BSD-3-Clause、MPL-2.0 或 OFL-1.1 等开源许可证；完整版本与依赖关系见 `bun.lock`，各包自带的 `LICENSE` 文件保留在 `node_modules/<package>/` 中。
-- 重点传递依赖包括：`highlight.js` 11.11.2（BSD-3-Clause，经 `lowlight` 引入）、`dompurify` 的依赖 `@mixmark-io/domino` 2.3.0（BSD-2-Clause AND MIT）、`emoji-picker-react` 的依赖 `shipstyles` 1.1.0（MIT）、Mermaid 的词法/布局与图表依赖（MIT/ISC）、Ant Design 的 `rc-*` 与 `@ant-design/cssinjs` 系列（MIT）。
+- 前端安装树中的包均为 MIT、ISC、Apache-2.0、BSD-2-Clause、BSD-3-Clause、MPL-2.0 或 OFL-1.1 等开源许可证；完整版本与依赖关系见 `bun.lock`，各包自带的 `LICENSE` 文件保留在 `node_modules/<package>/` 中。
+- 重点传递依赖包括：`highlight.js` 11.11.2（BSD-3-Clause，经 `lowlight` 引入）、`dompurify` 的依赖 `@mixmark-io/domino` 2.3.0（BSD-2-Clause AND MIT）、`emoji-picker-react` 的依赖 `shipstyles` 1.1.0（MIT）、Excalidraw 的绘制与几何依赖（如 `roughjs` BSD-3-Clause、`perfect-freehand` MIT 等）、Mammoth 的文档解析依赖（BSD-2-Clause/MIT）、Mermaid 的词法/布局与图表依赖（MIT/ISC）、Ant Design 的 `rc-*` 与 `@ant-design/cssinjs` 系列（MIT）。
 - 应用运行时不包含 `devDependencies` 中的构建工具；这些工具仅在开发与打包阶段使用。
 
 ## 前端构建与开发依赖

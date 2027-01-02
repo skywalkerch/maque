@@ -79,6 +79,8 @@ export function pluginForNavigation(
   if (navigation.type === "todos") return "todos";
   if (navigation.type === "databases") return "databases";
   if (navigation.type === "graph") return "graph";
+  if (navigation.type === "wiki") return "wiki";
+  if (navigation.type === "whiteboard") return "whiteboard";
   return null;
 }
 
@@ -95,6 +97,14 @@ export function pluginForAgentCapability(name: string): PluginId | null {
   if (name.includes("data_table")) return "databases";
   if (name.includes("todo")) return "todos";
   if (name.includes("sticker")) return "stickers";
+  if (name.includes("whiteboard")) return "whiteboard";
+  if (
+    name.includes("knowledge_index") ||
+    name === "read_indexed_entry" ||
+    name === "list_knowledge_links"
+  ) {
+    return "wiki";
+  }
   if (
     name === "get_agent_permissions" ||
     name === "list_skills" ||

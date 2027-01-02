@@ -249,6 +249,20 @@ fn read_text_file(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn read_binary_file(path: String, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
+    let metadata = std::fs::metadata(&path).map_err(|err| format!("读取文件失败：{err}"))?;
+    let limit = max_bytes.unwrap_or(48 * 1024 * 1024);
+    if metadata.len() > limit {
+        return Err(format!(
+            "文件过大（{} MB），当前最多支持 {} MB",
+            metadata.len() / (1024 * 1024),
+            limit / (1024 * 1024)
+        ));
+    }
+    std::fs::read(&path).map_err(|err| format!("读取文件失败：{err}"))
+}
+
+#[tauri::command]
 fn write_text_file(path: String, contents: String) -> Result<(), String> {
     let target = std::path::Path::new(&path);
     if let Some(parent) = target.parent() {
@@ -382,6 +396,7 @@ pub fn run() {
             delete_plugin_data,
             list_plugin_data,
             read_text_file,
+            read_binary_file,
             write_text_file,
             scan_agent_skills,
             agent_list_directory,

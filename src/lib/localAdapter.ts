@@ -675,6 +675,7 @@ export async function localInvoke<T>(
       break;
     }
     case "read_text_file":
+    case "read_binary_file":
     case "write_text_file": {
       throw new Error("浏览器预览不支持直接访问本地文件");
     }

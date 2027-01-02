@@ -1052,6 +1052,22 @@ function createTurndown() {
     },
   });
 
+  service.addRule("whiteboardBlock", {
+    filter: (node) =>
+      node.nodeName === "DIV" &&
+      (node as HTMLElement).getAttribute("data-type") === "whiteboard-block",
+    replacement: (_content, node) => {
+      const element = node as HTMLElement;
+      const title =
+        decodeAttr(element.getAttribute("data-title")) || "自由画板";
+      const scene = element.getAttribute("data-scene") || "";
+      const svg = element.getAttribute("data-svg") || "";
+      return `\n\n<div data-type="whiteboard-block" data-title="${encodeAttr(
+        title,
+      )}" data-scene="${scene}" data-svg="${svg}"></div>\n\n`;
+    },
+  });
+
   service.addRule("diagramBlock", {
     filter: (node) =>
       node.nodeName === "DIV" &&
@@ -1405,6 +1421,7 @@ function createTurndown() {
 const CUSTOM_ATOM_TYPES = new Set([
   "embed",
   "drawing-block",
+  "whiteboard-block",
   "diagram-block",
   "math",
   "math-block",
@@ -1512,7 +1529,7 @@ export function looksLikeMarkdown(text: string) {
     /\[\^[^\]\s]+\]/,
     /!\[[^\]\n]*\]\([^)\n]+\)/,
     /^ {0,3}> \[![A-Za-z]+\]/m,
-    /^\s*<(?:div|span)\b[^>]*\bdata-type=["'](?:sticker-board|emoji-row|embed|drawing-block|diagram-block|math|math-block|math-inline|wiki-link|wiki-embed|footnote-ref|footnote-def|memo-block|doc-reference|database-block|details-block|columns-block|gallery-block|calendar-block|date-inline|poll-block|checkin-block|encrypted-block|file-block|kanban-block|mention|code-block)["']/m,
+    /^\s*<(?:div|span)\b[^>]*\bdata-type=["'](?:sticker-board|emoji-row|embed|drawing-block|whiteboard-block|diagram-block|math|math-block|math-inline|wiki-link|wiki-embed|footnote-ref|footnote-def|memo-block|doc-reference|database-block|details-block|columns-block|gallery-block|calendar-block|date-inline|poll-block|checkin-block|encrypted-block|file-block|kanban-block|mention|code-block)["']/m,
   ];
   return patterns.some((pattern) => pattern.test(text));
 }

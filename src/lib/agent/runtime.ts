@@ -213,7 +213,7 @@ function buildSystemPrompt(input: {
   const activeDoc = store.document;
   const docLines = store.documents
     .filter((doc) => !doc.isDeleted)
-    .slice(0, 30)
+    .slice(0, 12)
     .map(
       (doc) =>
         `- ${doc.title || "无标题"}（id: ${doc.id}，知识库: ${
@@ -244,6 +244,7 @@ function buildSystemPrompt(input: {
 
 ## 核心原则
 - 你拥有内置工具，能直接读取和修改麻雀工作区。凡是用户要求写文档、改内容、排版、画图、做思维导图、加公式或图表、记录小记、导入文件，都应优先调用对应工具实际完成，不要只给出操作步骤。
+- 这是一个 AI 原生知识库：优先通过知识索引定位内容，再按需读取原文。不要一次读取或粘贴整个知识库，也不要把未读取的文档当作已知事实。
 - 修改前先了解当前状态；除非用户明确要求，不要覆盖或删除未提及的内容。追加内容优先用 append，指定位置用 insert，替换选区或全文仅在明确要求时使用。
 - 回答使用简洁自然的中文。工具执行完成后，用一两句话说明改了什么、放在哪里；正文内容尽量通过工具写入编辑器，不要在聊天里重复粘贴整篇长文。
 - 不要编造未读取的文件、文档或执行结果。工具失败时解释原因并给出可执行的下一步。
@@ -252,9 +253,11 @@ function buildSystemPrompt(input: {
 - 工作区与文档：get_workspace_overview / list_books / create_book / update_book / delete_book；list_documents / read_document / create_document / edit_document / organize_document / duplicate_document / search_workspace；list_document_versions / snapshot_document / restore_document_version。
 - 排版与块：insert_formula（LaTeX）、insert_mermaid、insert_table、insert_callout；Markdown 支持标题、列表、任务、引用、代码块、链接与图片。
 - 绘图：create_diagram 支持 board 和 mindmap，节点与连线请明确填写，默认自动布局；优先用它替代纯文本描述图形。
+- 自由画板：list_whiteboards / get_whiteboard / create_whiteboard / update_whiteboard / insert_whiteboard / delete_whiteboard。需要手绘风、可自由拖拽的独立画板或流程图时用 create_whiteboard（可传 nodes、edges 并自动布局）；insertIntoDocument=true 或 insert_whiteboard 可嵌入当前文档，用户在文档里双击即可继续编辑。
+- 知识索引：get_knowledge_index 查看总览、统计与主题分类；search_knowledge_index 按关键词/类型/分类检索条目；read_indexed_entry 读取命中的文档、小记或数据表内容；list_knowledge_links 查看关联；rebuild_knowledge_index 重新编译索引。文档正文只在需要时读取，不要一次把全部文档塞入上下文。
 - 小记：list_memos / create_memo / update_memo / delete_memo；标签直接写在正文里，使用 #标签 形式，系统会自动提取。
 - 多维表格：list_data_tables / get_data_table / create_data_table / update_data_table / append_data_table_rows / update_data_table_row / delete_data_table_row / delete_data_table；记录字段可用字段名或字段 ID 填写。
-- 导航：navigate_workspace 可切换首页、知识库、小记、多维表格、知识图谱或打开文档。
+- 导航：navigate_workspace 可切换首页、知识库、小记、多维表格、知识图谱、知识索引、自由画板或打开文档。
 - 本地文件：先查看 get_agent_permissions。默认范围仅限麻雀应用数据目录下的 workspace，且默认只读；只有用户在设置中明确开启“系统目录”危险权限后才能访问系统路径，写文件还需单独开启写权限。使用 list_agent_directory / read_agent_file / import_agent_file / write_agent_file。需要导入文件时优先使用 import_agent_file，而不是假设自己看到了文件内容。
 - Skills：通过 list_skills / read_skill 读取 ~/.agent 中用户提供的本地技能说明，并遵循与当前任务匹配的 Skill。
 - 外部 MCP：仅用户已启用并成功发现的 MCP 工具会出现在本对话中，按工具描述调用。
@@ -265,7 +268,7 @@ function buildSystemPrompt(input: {
 - 文档总数：${store.documents.filter((doc) => !doc.isDeleted).length}
 - 小记总数：${store.memos.length}
 - 数据表总数：${store.dataTables.length}
-- 可见文档列表（最多 30 篇）：
+- 最近文档标题（最多 12 篇，仅作概览；完整目录请先查知识索引）：
 ${docLines || "（暂无文档）"}
 
 ## 本地 Skills
@@ -459,6 +462,73 @@ function findToolLabel(tools: AgentTool<any>[], name: string) {
   return tools.find((tool) => tool.name === name)?.label ?? name;
 }
 
+function createRuntimeModels(provider: ModelProviderConfig, modelId: string) {
+  const baseUrl = normalizeBaseUrl(provider.baseUrl, provider.api);
+  if (!baseUrl) {
+    throw new Error(`供应商「${provider.name}」缺少接口地址。`);
+  }
+  const model = createRuntimeModel(provider, modelId);
+  const api = providerApi(provider.api);
+  const keys = getOrderedApiKeys(provider);
+  const providerRuntime = createProvider({
+    id: provider.id,
+    name: provider.name,
+    baseUrl,
+    auth: {
+      apiKey: {
+        name: "API Key",
+        resolve: async () => {
+          const active = getActiveApiKey({
+            ...provider,
+            activeKeyId: provider.activeKeyId,
+          });
+          if (!active) return { auth: {} };
+          const ordered = keys.length ? keys : [{ key: active }];
+          return { auth: { apiKey: ordered[0]?.key ?? active } };
+        },
+      },
+    },
+    models: [model],
+    api,
+  });
+  const models = createModels();
+  models.setProvider(providerRuntime);
+  return { models, model };
+}
+
+export async function generateAssistantText(input: {
+  systemPrompt: string;
+  userPrompt: string;
+  signal?: AbortSignal;
+}): Promise<{ text: string; provider: string; model: string }> {
+  const settings = useAppStore.getState().settings;
+  const { provider, modelId } = resolveSelectedModel(settings);
+  const apiKey = getActiveApiKey(provider);
+  if (!apiKey && providerRequiresKey(provider)) {
+    throw new Error(`供应商「${provider.name}」尚未配置 API Key`);
+  }
+  const { models, model } = createRuntimeModels(provider, modelId);
+  const message = await models.completeSimple(
+    model,
+    {
+      systemPrompt: input.systemPrompt,
+      messages: [
+        {
+          role: "user",
+          content: input.userPrompt,
+          timestamp: Date.now(),
+        },
+      ],
+    },
+    { signal: input.signal },
+  );
+  const text = extractAssistantText(message as unknown as AgentMessage);
+  if (!text.trim()) {
+    throw new Error(message.errorMessage || "模型没有返回可用内容");
+  }
+  return { text, provider: provider.name, model: modelId };
+}
+
 export function startAgentTurn(
   input: {
     messages: AgentMessage[];
@@ -479,35 +549,7 @@ export function startAgentTurn(
         `供应商「${provider.name}」尚未配置 API Key，请打开设置 → Agent 补充密钥后再试。`,
       );
     }
-    const baseUrl = normalizeBaseUrl(provider.baseUrl, provider.api);
-    if (!baseUrl) {
-      throw new Error(`供应商「${provider.name}」缺少接口地址。`);
-    }
-    const model = createRuntimeModel(provider, modelId);
-    const api = providerApi(provider.api);
-    const keys = getOrderedApiKeys(provider);
-    const providerRuntime = createProvider({
-      id: provider.id,
-      name: provider.name,
-      baseUrl,
-      auth: {
-        apiKey: {
-          name: "API Key",
-          resolve: async () => {
-            const active = getActiveApiKey(
-              { ...provider, activeKeyId: provider.activeKeyId },
-            );
-            if (!active) return { auth: {} };
-            const ordered = keys.length ? keys : [{ key: active }];
-            return { auth: { apiKey: ordered[0]?.key ?? active } };
-          },
-        },
-      },
-      models: [model],
-      api,
-    });
-    const models = createModels();
-    models.setProvider(providerRuntime);
+    const { models, model } = createRuntimeModels(provider, modelId);
 
     const skills = await loadAgentSkills();
     const mcp = await discoverMcp(settings);

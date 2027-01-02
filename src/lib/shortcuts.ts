@@ -5,6 +5,7 @@ export type ShortcutActionId =
   | "search"
   | "commandPalette"
   | "newDocument"
+  | "openLocalDocument"
   | "save"
   | "toggleSidebar"
   | "openSettings"
@@ -85,6 +86,13 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
     description: "打开模板面板创建新文档",
     group: "文件",
     defaultBinding: "Mod+N",
+  },
+  {
+    id: "openLocalDocument",
+    label: "打开本地文档",
+    description: "选择本地文档并以只读方式预览，不写入知识库",
+    group: "文件",
+    defaultBinding: "Mod+O",
   },
   {
     id: "save",

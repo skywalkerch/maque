@@ -20,6 +20,8 @@ import { OverlayHost } from "./components/Overlays";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { AgentChatDock } from "./components/agent/AgentChatDock";
 import { McpHost } from "./components/agent/McpHost";
+import { LocalDocumentView } from "./components/LocalDocumentView";
+import { useLocalPreviewStore } from "./lib/localPreview";
 import { getAntdTheme } from "./theme/antdTheme";
 import { resolveThemePalette } from "./theme/presets";
 import { applyAppearanceToDocument } from "./theme/runtime";
@@ -40,6 +42,7 @@ import {
   navigationViewKey,
   resolveNavigationView,
 } from "./plugins/views";
+import { startWikiScheduler } from "./plugins/wiki/store";
 
 function ToastViewport() {
   const toast = useAppStore((state) => state.toast);
@@ -98,6 +101,11 @@ function InitializedApp() {
   const viewReady = settledViewKey === viewKey;
   const view = resolveNavigationView(navigation, disabledPlugins);
   const agentEnabled = isPluginEnabled("agent", disabledPlugins);
+  const wikiEnabled = isPluginEnabled("wiki", disabledPlugins);
+  useEffect(() => {
+    if (!wikiEnabled) return;
+    return startWikiScheduler();
+  }, [wikiEnabled]);
   return (
     <div className="app-shell">
       <Sidebar />
@@ -116,6 +124,7 @@ function InitializedApp() {
             </ViewReadyContext.Provider>
           </motion.div>
         </AnimatePresence>
+        <LocalDocumentPreviewLayer />
       </main>
       <OverlayHost />
       <UpdateDialog />
@@ -124,6 +133,13 @@ function InitializedApp() {
       <ToastViewport />
     </div>
   );
+}
+
+function LocalDocumentPreviewLayer() {
+  const open = useLocalPreviewStore(
+    (state) => Boolean(state.file) || state.loading || Boolean(state.error),
+  );
+  return open ? <LocalDocumentView /> : null;
 }
 
 function App() {
@@ -292,6 +308,11 @@ function App() {
       if (matches("save")) {
         event.preventDefault();
         void flushPendingEditors();
+        return;
+      }
+      if (matches("openLocalDocument")) {
+        event.preventDefault();
+        void useLocalPreviewStore.getState().pickAndOpen();
         return;
       }
       if (!state.overlay && agentEnabled) {

@@ -1,10 +1,13 @@
 import { AnimatePresence, motion } from "motion/react";
+import { Dropdown, type MenuProps } from "antd";
 import { TWEEN_EXIT, TWEEN_FAST } from "../lib/motion";
 import {
   BookPlus,
   ChevronDown,
   ChevronRight,
   FilePlus2,
+  FileUp,
+  FolderOpen,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -19,6 +22,8 @@ import { AppIcon } from "./ui/Icon";
 import { ThemeEmblem } from "./ui/ThemeEmblem";
 import { useDisabledPlugins } from "../plugins/hooks";
 import { getNavigationItems } from "../plugins/navigation";
+import { importLocalFilesToKnowledgeBase } from "../lib/localDocuments";
+import { useLocalPreviewStore } from "../lib/localPreview";
 
 function MiniRailContent() {
   const setSidebarCollapsed = useAppStore((state) => state.setSidebarCollapsed);
@@ -293,6 +298,42 @@ export function Sidebar() {
         >
           <FilePlus2 size={17} />
         </button>
+        <Dropdown
+          trigger={["click"]}
+          placement="bottomRight"
+          menu={
+            {
+              items: [
+                {
+                  key: "import",
+                  icon: <FileUp size={14} />,
+                  label: "导入文档到知识库",
+                },
+                {
+                  key: "open-local",
+                  icon: <FolderOpen size={14} />,
+                  label: "打开本地文档（只读预览）",
+                },
+              ],
+              onClick: ({ key }) => {
+                if (key === "import") {
+                  void importLocalFilesToKnowledgeBase();
+                } else if (key === "open-local") {
+                  void useLocalPreviewStore.getState().pickAndOpen();
+                }
+              },
+            } as MenuProps
+          }
+        >
+          <button
+            type="button"
+            className="new-doc-button import-doc-button"
+            title="导入或打开本地文档"
+            aria-label="导入或打开本地文档"
+          >
+            <FolderOpen size={17} />
+          </button>
+        </Dropdown>
       </div>
 
       <nav className="sidebar-nav" aria-label="主导航">

@@ -409,6 +409,8 @@ export type Navigation =
   | { type: "todos" }
   | { type: "databases"; tableId?: string }
   | { type: "graph" }
+  | { type: "wiki" }
+  | { type: "whiteboard" }
   | { type: "doc"; docId: string };
 
 export interface DocumentSnapshot {

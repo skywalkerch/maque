@@ -5,6 +5,8 @@ export type PluginId =
   | "todos"
   | "databases"
   | "graph"
+  | "wiki"
+  | "whiteboard"
   | "agent"
   | "outbound-mcp"
   | "stickers";
@@ -20,6 +22,8 @@ export type PluginIconId =
   | "todo"
   | "table"
   | "graph"
+  | "wiki"
+  | "board"
   | "agent"
   | "mcp"
   | "sticker";
@@ -125,6 +129,47 @@ export const BUILTIN_PLUGINS: PluginManifest[] = [
       "拖拽定位与画布缩放",
     ],
     permissions: ["读取本地文档与小记的引用关系"],
+  },
+  {
+    id: "wiki",
+    name: "知识索引",
+    description:
+      "把整个知识库持续编译为摘要、关键词、主题分类与关联目录，让 Agent 先查索引再按需读取原文。",
+    version: "1.0.0",
+    category: "intelligence",
+    icon: "wiki",
+    defaultEnabled: true,
+    navigation: { type: "wiki", label: "知识索引", order: 35, primary: true },
+    features: [
+      "文档、小记、数据表统一目录",
+      "本地摘录索引与模型周期编译",
+      "摘要、关键词、主题分类与关联",
+      "Agent 与对外 MCP 知识索引工具",
+    ],
+    permissions: ["读取本地知识库目录，并按周期调用已配置模型整理摘要"],
+  },
+  {
+    id: "whiteboard",
+    name: "自由画板",
+    description:
+      "独立的手绘风自由画板，支持形状、连线、文字、图片与自由绘制，可嵌入文档并交给 Agent 绘制。",
+    version: "1.0.0",
+    category: "editor",
+    icon: "board",
+    defaultEnabled: true,
+    navigation: {
+      type: "whiteboard",
+      label: "自由画板",
+      order: 45,
+      primary: true,
+    },
+    features: [
+      "无限画布与手绘风形状、连线、文字",
+      "本地自动保存与 SVG 导出",
+      "文档内嵌入自由画板块",
+      "Agent 与对外 MCP 自由画板能力",
+    ],
+    permissions: ["通过插件数据表保存本地画板"],
   },
   {
     id: "agent",

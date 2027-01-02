@@ -1,19 +1,10 @@
 import { flushActiveEditor } from "../editor/bridge";
 import { useAppStore } from "../store/useAppStore";
 import type { DocumentDetail } from "../types";
-import {
-  pickMarkdownFile,
-  saveTextFile,
-} from "./desktop";
-import {
-  htmlToMarkdown,
-  htmlToPlainText,
-  markdownToHtml,
-} from "./markdown";
-import {
-  estimateWordCount,
-  makeExcerpt,
-} from "./utils";
+import { saveTextFile } from "./desktop";
+import { htmlToMarkdown } from "./markdown";
+
+export { importMarkdownAsDocument } from "./localDocuments";
 
 function safeFilename(title: string) {
   const cleaned = title.replace(/[\\/:*?"<>|]/g, "_").trim();
@@ -27,33 +18,6 @@ function escapeHtml(value: string) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-}
-
-export async function importMarkdownAsDocument(
-  bookId: string,
-  parentId: string | null = null,
-) {
-  const picked = await pickMarkdownFile();
-  if (!picked) return null;
-  const contentHtml = markdownToHtml(picked.content);
-  const contentText = htmlToPlainText(contentHtml);
-  const heading = picked.content.match(/^\s*#\s+(.+?)\s*$/m)?.[1];
-  const title =
-    heading?.replace(/[*_`~]/g, "").trim() ||
-    picked.name.replace(/\.(md|markdown|txt)$/i, "").trim() ||
-    "导入的文档";
-  return useAppStore.getState().createDocument({
-    bookId,
-    parentId,
-    title,
-    icon: "file-text",
-    contentJson: "",
-    contentHtml,
-    contentMarkdown: picked.content,
-    contentText,
-    excerpt: makeExcerpt(contentText),
-    wordCount: estimateWordCount(contentText),
-  });
 }
 
 async function latestDocument(doc: DocumentDetail) {

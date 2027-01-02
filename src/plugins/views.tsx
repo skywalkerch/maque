@@ -11,6 +11,8 @@ import type { Navigation } from "../types";
 import { getPluginManifest } from "./registry";
 import { isPluginEnabled } from "./registry";
 import { TodoView } from "./todos/TodoView";
+import { WikiIndexView } from "./wiki/WikiIndexView";
+import { WhiteboardView } from "./whiteboard/WhiteboardView";
 
 export function navigationViewKey(navigation: Navigation): string {
   if (navigation.type === "doc") return "document";
@@ -72,6 +74,18 @@ export function resolveNavigationView(
         <GraphView />
       ) : (
         <PluginDisabledView pluginId="graph" />
+      );
+    case "wiki":
+      return isPluginEnabled("wiki", disabledPlugins) ? (
+        <WikiIndexView />
+      ) : (
+        <PluginDisabledView pluginId="wiki" />
+      );
+    case "whiteboard":
+      return isPluginEnabled("whiteboard", disabledPlugins) ? (
+        <WhiteboardView />
+      ) : (
+        <PluginDisabledView pluginId="whiteboard" />
       );
     default:
       return <LibraryView />;

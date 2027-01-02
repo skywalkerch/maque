@@ -237,6 +237,7 @@ export function EditorToolbar({
   onInsertLink,
   onInsertEmbed,
   onOpenDrawing,
+  onOpenWhiteboard,
   onAddSticker,
 }: {
   editor: Editor;
@@ -245,10 +246,12 @@ export function EditorToolbar({
   onInsertLink: () => void;
   onInsertEmbed: () => void;
   onOpenDrawing: (kind: "board" | "mindmap") => void;
+  onOpenWhiteboard: () => void;
   onAddSticker: () => void;
 }) {
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const stickersEnabled = usePluginEnabled("stickers");
+  const whiteboardEnabled = usePluginEnabled("whiteboard");
   const fixedLeftRef = useRef<HTMLDivElement | null>(null);
   const colorControlsRef = useRef<HTMLDivElement | null>(null);
   const fixedRightRef = useRef<HTMLDivElement | null>(null);
@@ -645,6 +648,20 @@ export function EditorToolbar({
         />
       ),
     },
+    ...(whiteboardEnabled
+      ? [
+          {
+            key: "whiteboard",
+            label: (
+              <RichMenuLabel
+                icon={<PencilRuler size={15} />}
+                title="自由画板"
+                description="手绘风无限画布，可嵌入文档"
+              />
+            ),
+          },
+        ]
+      : []),
     {
       key: "mindmap",
       label: (
@@ -725,6 +742,9 @@ export function EditorToolbar({
         break;
       case "board":
         onOpenDrawing("board");
+        break;
+      case "whiteboard":
+        onOpenWhiteboard();
         break;
       case "mindmap":
         onOpenDrawing("mindmap");

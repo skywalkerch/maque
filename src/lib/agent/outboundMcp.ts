@@ -66,7 +66,8 @@ async function handleBridgeRequest(
 
 export async function installOutboundMcpBridge() {
   if (!isTauri) return () => undefined;
-  let appVersion = "0.4.0";
+  let appVersion =
+    typeof __MAQUE_VERSION__ === "string" ? __MAQUE_VERSION__ : "0.0.0";
   try {
     appVersion = await api.getAppVersion();
   } catch {

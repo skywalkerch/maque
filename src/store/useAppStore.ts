@@ -325,6 +325,8 @@ function readPersistedSession(): PersistedSession | null {
       "todos",
       "databases",
       "graph",
+      "wiki",
+      "whiteboard",
       "doc",
     ];
     if (

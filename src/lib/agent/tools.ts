@@ -51,6 +51,20 @@ import {
   loadTodos,
   updateTodo,
 } from "../../plugins/todos/store";
+import {
+  ensureFreshWikiIndex,
+  refreshWikiIndex,
+  searchWikiEntries,
+  useWikiStore,
+} from "../../plugins/wiki/store";
+import type { WikiEntry } from "../../plugins/wiki/types";
+import {
+  buildWhiteboardScene,
+  countSceneElements,
+  useWhiteboardStore,
+  type WhiteboardEdgeSpec,
+  type WhiteboardNodeSpec,
+} from "../../plugins/whiteboard/store";
 
 function sleep(ms: number) {
   return new Promise<void>((resolve) => window.setTimeout(resolve, ms));
@@ -140,6 +154,17 @@ const CAPABILITY_CATEGORY_RULES: Array<{
     match: (name) => name.includes("sticker"),
   },
   {
+    category: "知识索引",
+    match: (name) =>
+      name.includes("knowledge_index") ||
+      name === "read_indexed_entry" ||
+      name === "list_knowledge_links",
+  },
+  {
+    category: "自由画板",
+    match: (name) => name.includes("whiteboard"),
+  },
+  {
     category: "Skills",
     match: (name) => name === "list_skills" || name === "read_skill",
   },
@@ -225,6 +250,120 @@ async function openDocumentForAgent(
     throw new Error("无法打开目标文档，请稍后重试");
   }
   return bridge;
+}
+
+async function ensureActiveDocumentBridge(title: string): Promise<{
+  bridge: DocumentAgentBridge | null;
+  createdDocument: boolean;
+}> {
+  let bridge = getActiveDocumentBridge();
+  if (bridge?.getSnapshot()) {
+    return { bridge, createdDocument: false };
+  }
+  await flushPendingEditors();
+  const created = await useAppStore.getState().createDocument({
+    title,
+    contentMarkdown: "",
+    contentHtml: "",
+    contentJson: "",
+    contentText: "",
+    excerpt: "",
+    wordCount: 0,
+  });
+  if (!created) return { bridge: null, createdDocument: false };
+  bridge = await waitForDocumentBridge(created.id);
+  return { bridge, createdDocument: true };
+}
+
+function compactWikiEntry(entry: WikiEntry) {
+  return {
+    id: entry.id,
+    kind: entry.kind,
+    targetId: entry.targetId,
+    title: entry.title,
+    book: entry.bookName,
+    summary: entry.summary,
+    keywords: entry.keywords,
+    category: entry.category,
+    headings: entry.headings.slice(0, 8),
+    tags: entry.tags,
+    links: entry.links,
+    relatedIds: entry.relatedIds,
+    wordCount: entry.wordCount,
+    updatedAt: entry.updatedAt,
+  };
+}
+
+function parseWhiteboardNodes(value: unknown): WhiteboardNodeSpec[] {
+  if (!Array.isArray(value)) return [];
+  const result: WhiteboardNodeSpec[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const label = String(item.label ?? item.text ?? "").trim();
+    if (!label) continue;
+    const type =
+      item.type === "ellipse" || item.type === "diamond"
+        ? item.type
+        : "rectangle";
+    result.push({
+      ...(item.id ? { id: String(item.id) } : {}),
+      label: label.slice(0, 400),
+      type,
+      ...(Number.isFinite(item.x) ? { x: Number(item.x) } : {}),
+      ...(Number.isFinite(item.y) ? { y: Number(item.y) } : {}),
+      ...(Number.isFinite(item.width) ? { width: Number(item.width) } : {}),
+      ...(Number.isFinite(item.height) ? { height: Number(item.height) } : {}),
+      ...(item.color ? { color: String(item.color) } : {}),
+      ...(item.background ? { background: String(item.background) } : {}),
+    });
+  }
+  return result;
+}
+
+function parseWhiteboardEdges(value: unknown): WhiteboardEdgeSpec[] {
+  if (!Array.isArray(value)) return [];
+  const result: WhiteboardEdgeSpec[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const from = String(item.from ?? "").trim();
+    const to = String(item.to ?? "").trim();
+    if (!from || !to) continue;
+    const style =
+      item.style === "dashed" || item.style === "dotted"
+        ? item.style
+        : "solid";
+    result.push({
+      from,
+      to,
+      ...(item.label ? { label: String(item.label).slice(0, 200) } : {}),
+      ...(item.color ? { color: String(item.color) } : {}),
+      style,
+      arrowStart: Boolean(item.arrowStart),
+      arrowEnd: item.arrowEnd !== false,
+    });
+  }
+  return result;
+}
+
+function findWhiteboard(
+  boards: ReturnType<typeof useWhiteboardStore.getState>["boards"],
+  params: Record<string, any>,
+) {
+  const id = String(params.id ?? params.boardId ?? "").trim();
+  const title = String(params.title ?? params.name ?? "").trim();
+  if (id) return boards.find((board) => board.id === id) ?? null;
+  if (title) {
+    return (
+      boards.find((board) => board.title === title) ??
+      boards.find((board) =>
+        board.title.toLowerCase().includes(title.toLowerCase()),
+      ) ??
+      null
+    );
+  }
+  return null;
 }
 
 function documentToMarkdown(doc: DocumentDetail) {
@@ -1716,6 +1855,708 @@ export function createBuiltinCapabilities(
       },
     ),
     createTool(
+      "get_knowledge_index",
+      "查看知识索引",
+      "读取整个知识库的索引总览、统计、主题分类；可选返回索引条目目录。索引包含摘要、关键词和关联，不包含全文。未编译时会先建立本地索引。",
+      {
+        type: "object",
+        properties: {
+          category: { type: "string", description: "按主题分类筛选（可选）" },
+          includeEntries: {
+            type: "boolean",
+            description: "是否返回条目目录，默认 false",
+          },
+          limit: {
+            type: "number",
+            description: "包含条目时的最大数量，默认 60，最大 200",
+          },
+        },
+        additionalProperties: false,
+      },
+      async (params) => {
+        const index = await ensureFreshWikiIndex();
+        if (!index) return textResult("无法建立知识索引，请稍后重试。", {}, true);
+        const category = String(params.category ?? "").trim();
+        const limit = Math.max(
+          1,
+          Math.min(200, Number(params.limit ?? 60) || 60),
+        );
+        const categoryEntryIds = category
+          ? (index.categories.find((item) => item.name === category)?.entryIds ??
+            [])
+          : null;
+        const entries =
+          params.includeEntries === true
+            ? index.entries
+                .filter(
+                  (entry) =>
+                    !categoryEntryIds ||
+                    categoryEntryIds.includes(entry.id) ||
+                    entry.category === category,
+                )
+                .slice(0, limit)
+                .map(compactWikiEntry)
+            : undefined;
+        return textResult(
+          JSON.stringify(
+            {
+              compiledBy: index.compiledBy,
+              provider: index.provider,
+              model: index.model,
+              generatedAt: index.generatedAt,
+              lastLlmAt: index.lastLlmAt,
+              overview: index.overview,
+              stats: index.stats,
+              totalEntries: index.entries.length,
+              categories: index.categories,
+              ...(entries ? { entries } : {}),
+            },
+            null,
+            2,
+          ),
+          { kind: "knowledge_index", compiledBy: index.compiledBy },
+        );
+      },
+    ),
+    createTool(
+      "search_knowledge_index",
+      "检索知识索引",
+      "按关键词、标签、主题分类与类型检索知识索引，返回匹配条目的摘要和关联 ID。定位后再用 read_indexed_entry 读取原文，不要把整个知识库塞入上下文。",
+      {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "搜索关键词，可空格分词" },
+          kind: {
+            type: "string",
+            enum: ["all", "doc", "memo", "table"],
+            description: "条目类型，默认 all",
+          },
+          category: { type: "string", description: "主题分类（可选）" },
+          limit: {
+            type: "number",
+            description: "最多返回条数，默认 10，最大 50",
+          },
+        },
+        required: ["query"],
+        additionalProperties: false,
+      },
+      async (params) => {
+        const index = await ensureFreshWikiIndex();
+        if (!index) return textResult("知识索引尚未建立。", {}, true);
+        const query = String(params.query ?? "").trim();
+        const kind =
+          params.kind === "doc" ||
+          params.kind === "memo" ||
+          params.kind === "table"
+            ? params.kind
+            : "all";
+        const category = String(params.category ?? "").trim() || undefined;
+        const limit = Math.max(
+          1,
+          Math.min(50, Number(params.limit ?? 10) || 10),
+        );
+        const results = searchWikiEntries(index, query, {
+          kind,
+          category,
+          limit,
+        });
+        return textResult(
+          JSON.stringify(
+            {
+              query,
+              compiledBy: index.compiledBy,
+              generatedAt: index.generatedAt,
+              count: results.length,
+              results: results.map(({ entry, score }) => ({
+                ...compactWikiEntry(entry),
+                score,
+              })),
+            },
+            null,
+            2,
+          ),
+          { kind: "knowledge_index_search", count: results.length },
+        );
+      },
+    ),
+    createTool(
+      "read_indexed_entry",
+      "读取索引条目原文",
+      "读取知识索引中某个条目的原文或结构化内容。文档返回 Markdown 截断文本，小记返回正文，数据表返回字段与记录；同时返回关联条目提示。",
+      {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "索引条目 ID 或目标 ID" },
+          title: { type: "string", description: "也可按标题关键词定位" },
+          maxChars: {
+            type: "number",
+            description: "正文最大字符数，默认 8000，最大 30000",
+          },
+        },
+        additionalProperties: false,
+      },
+      async (params) => {
+        const index = await ensureFreshWikiIndex();
+        if (!index) return textResult("知识索引尚未建立。", {}, true);
+        const id = String(params.id ?? "").trim();
+        const titleQuery = String(params.title ?? "").trim().toLowerCase();
+        const entry =
+          index.entries.find(
+            (item) => item.id === id || item.targetId === id,
+          ) ??
+          (titleQuery
+            ? index.entries.find((item) =>
+                item.title.toLowerCase().includes(titleQuery),
+              )
+            : undefined);
+        if (!entry) {
+          return textResult(
+            "没有找到对应的索引条目。请先使用 search_knowledge_index 定位。",
+            {},
+            true,
+          );
+        }
+        const maxChars = Math.max(
+          500,
+          Math.min(30000, Number(params.maxChars ?? 8000) || 8000),
+        );
+        const state = useAppStore.getState();
+        let content = "";
+        let extra: Record<string, unknown> = {};
+        if (entry.kind === "doc") {
+          const doc = await api.getDocument(entry.targetId);
+          if (!doc) {
+            return textResult("原文文档可能已被删除。", {}, true);
+          }
+          content = truncateText(documentToMarkdown(doc), maxChars);
+          extra = {
+            bookId: doc.bookId,
+            bookName: doc.bookName,
+            version: doc.version,
+            updatedAt: doc.updatedAt,
+          };
+        } else if (entry.kind === "memo") {
+          const memo = state.memos.find((item) => item.id === entry.targetId);
+          if (!memo) return textResult("原文小记可能已被删除。", {}, true);
+          content = truncateText(memo.content, maxChars);
+          extra = { tags: memo.tags, updatedAt: memo.updatedAt };
+        } else {
+          const table = state.dataTables.find(
+            (item) => item.id === entry.targetId,
+          );
+          if (!table) return textResult("原数据表可能已被删除。", {}, true);
+          content = truncateText(
+            JSON.stringify(dataTableSnapshot(table, true), null, 2),
+            maxChars,
+          );
+          extra = { rowCount: table.rows.length, updatedAt: table.updatedAt };
+        }
+        const related = index.entries
+          .filter(
+            (item) =>
+              entry.relatedIds.includes(item.id) ||
+              item.relatedIds.includes(entry.id) ||
+              item.title === entry.title,
+          )
+          .filter((item) => item.id !== entry.id)
+          .slice(0, 10)
+          .map(compactWikiEntry);
+        return textResult(
+          JSON.stringify(
+            {
+              entry: compactWikiEntry(entry),
+              ...extra,
+              content,
+              related,
+            },
+            null,
+            2,
+          ),
+          { kind: "indexed_entry", id: entry.id },
+        );
+      },
+    ),
+    createTool(
+      "list_knowledge_links",
+      "查看知识关联",
+      "查看索引条目之间的关联关系。提供 id 时返回该条目的出链、关联合并反向引用；不提供时返回全库关联边。",
+      {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "索引条目 ID（可选）" },
+          limit: {
+            type: "number",
+            description: "返回条目数上限，默认 120，最大 300",
+          },
+        },
+        additionalProperties: false,
+      },
+      async (params) => {
+        const index = await ensureFreshWikiIndex();
+        if (!index) return textResult("知识索引尚未建立。", {}, true);
+        const limit = Math.max(
+          1,
+          Math.min(300, Number(params.limit ?? 120) || 120),
+        );
+        const id = String(params.id ?? "").trim();
+        if (id) {
+          const entry = index.entries.find(
+            (item) => item.id === id || item.targetId === id,
+          );
+          if (!entry) return textResult("没有找到该索引条目。", {}, true);
+          const related = index.entries
+            .filter(
+              (item) =>
+                item.id !== entry.id &&
+                (entry.relatedIds.includes(item.id) ||
+                  item.relatedIds.includes(entry.id) ||
+                  entry.links.includes(item.title) ||
+                  item.links.includes(entry.title)),
+            )
+            .map((item) => ({
+              id: item.id,
+              title: item.title,
+              kind: item.kind,
+              summary: item.summary,
+            }));
+          return textResult(
+            JSON.stringify(
+              {
+                entry: compactWikiEntry(entry),
+                links: entry.links,
+                related,
+              },
+              null,
+              2,
+            ),
+          );
+        }
+        const entries = index.entries.slice(0, limit).map((entry) => ({
+          id: entry.id,
+          title: entry.title,
+          kind: entry.kind,
+          category: entry.category,
+          links: entry.links,
+          relatedIds: entry.relatedIds,
+        }));
+        return textResult(
+          JSON.stringify(
+            {
+              total: index.entries.length,
+              truncated: index.entries.length > limit,
+              entries,
+            },
+            null,
+            2,
+          ),
+        );
+      },
+    ),
+    createTool(
+      "rebuild_knowledge_index",
+      "重建知识索引",
+      "重新扫描整个知识库并编译索引。useLlm 为 true 时使用当前配置模型整理摘要、关键词、主题分类与关联；未配置模型时自动回退本地索引。",
+      {
+        type: "object",
+        properties: {
+          useLlm: {
+            type: "boolean",
+            description: "是否调用当前模型编译，默认 true",
+          },
+        },
+        additionalProperties: false,
+      },
+      async (params, signal) => {
+        const useLlm = params.useLlm !== false;
+        const index = await refreshWikiIndex({ useLlm, signal });
+        if (!index) return textResult("重建知识索引失败。", {}, true);
+        return textResult(
+          JSON.stringify(
+            {
+              ok: true,
+              compiledBy: index.compiledBy,
+              provider: index.provider,
+              model: index.model,
+              overview: index.overview,
+              stats: index.stats,
+              categoryCount: index.categories.length,
+              generatedAt: index.generatedAt,
+              note: useWikiStore.getState().lastCompileNote,
+            },
+            null,
+            2,
+          ),
+          { kind: "knowledge_index_rebuilt", compiledBy: index.compiledBy },
+        );
+      },
+    ),
+    createTool(
+      "list_whiteboards",
+      "列出自由画板",
+      "列出本地保存的所有自由画板及其元素数量和更新时间。",
+      emptyObjectSchema,
+      async () => {
+        await useWhiteboardStore.getState().load();
+        const boards = useWhiteboardStore.getState().boards.map((board) => ({
+          id: board.id,
+          title: board.title,
+          elementCount: countSceneElements(board.scene),
+          hasPreview: Boolean(board.svg),
+          updatedAt: board.updatedAt,
+        }));
+        return textResult(JSON.stringify(boards, null, 2), {
+          count: boards.length,
+        });
+      },
+    ),
+    createTool(
+      "get_whiteboard",
+      "读取自由画板",
+      "读取指定自由画板的标题、场景数据与基础统计。可用 id 或标题定位。",
+      {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "画板 ID（可选）" },
+          title: { type: "string", description: "画板标题（可选）" },
+        },
+        additionalProperties: false,
+      },
+      async (params) => {
+        await useWhiteboardStore.getState().load();
+        const board = findWhiteboard(
+          useWhiteboardStore.getState().boards,
+          params,
+        );
+        if (!board) return textResult("没有找到该自由画板。", {}, true);
+        return textResult(
+          JSON.stringify(
+            {
+              id: board.id,
+              title: board.title,
+              elementCount: countSceneElements(board.scene),
+              hasPreview: Boolean(board.svg),
+              createdAt: board.createdAt,
+              updatedAt: board.updatedAt,
+              scene: truncateText(board.scene, 24000),
+            },
+            null,
+            2,
+          ),
+        );
+      },
+    ),
+    createTool(
+      "create_whiteboard",
+      "创建自由画板",
+      "新建一个手绘风自由画板。可提供语义节点与连线（自动布局并绑定连接点），也可传入底层画布元素骨架；可选同时把画板嵌入当前文档。",
+      {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "画板标题" },
+          nodes: {
+            type: "array",
+            description: "节点列表",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                label: { type: "string" },
+                type: {
+                  type: "string",
+                  enum: ["rectangle", "ellipse", "diamond"],
+                },
+                x: { type: "number" },
+                y: { type: "number" },
+                width: { type: "number" },
+                height: { type: "number" },
+                color: { type: "string" },
+                background: { type: "string" },
+              },
+              required: ["label"],
+              additionalProperties: false,
+            },
+          },
+          edges: {
+            type: "array",
+            description: "节点连线",
+            items: {
+              type: "object",
+              properties: {
+                from: { type: "string" },
+                to: { type: "string" },
+                label: { type: "string" },
+                color: { type: "string" },
+                style: {
+                  type: "string",
+                  enum: ["solid", "dashed", "dotted"],
+                },
+                arrowStart: { type: "boolean" },
+                arrowEnd: { type: "boolean" },
+              },
+              required: ["from", "to"],
+              additionalProperties: false,
+            },
+          },
+          elements: {
+            type: "array",
+            description: "底层画布元素骨架（可选，供高级场景使用）",
+            items: { type: "object" },
+          },
+          insertIntoDocument: {
+            type: "boolean",
+            description: "是否同时把画板嵌入当前文档，默认 false",
+          },
+          open: {
+            type: "boolean",
+            description: "创建后是否切换到自由画板页面，默认 false",
+          },
+        },
+        required: ["title"],
+        additionalProperties: false,
+      },
+      async (params) => {
+        const title = String(params.title ?? "").trim() || "未命名画板";
+        const nodes = parseWhiteboardNodes(params.nodes);
+        const edges = parseWhiteboardEdges(params.edges);
+        const elements = Array.isArray(params.elements)
+          ? (params.elements as unknown[])
+          : undefined;
+        const built = await buildWhiteboardScene({ nodes, edges, elements });
+        const board = await useWhiteboardStore.getState().create({
+          title,
+          scene: built.scene,
+          svg: built.svg,
+        });
+        let inserted = false;
+        let createdDocument = false;
+        if (params.insertIntoDocument === true) {
+          const context = await ensureActiveDocumentBridge(title);
+          if (!context.bridge) {
+            return textResult(
+              JSON.stringify({
+                ok: false,
+                id: board.id,
+                title: board.title,
+                message: "画板已创建，但当前没有可用文档，未能嵌入。",
+              }),
+              {},
+              true,
+            );
+          }
+          const result = context.bridge.insertBlock({
+            type: "whiteboard",
+            title: board.title,
+            scene: board.scene,
+            svg: board.svg,
+          });
+          if (!result.ok) {
+            return textResult(result.message, {}, true);
+          }
+          inserted = true;
+          createdDocument = context.createdDocument;
+        }
+        if (
+          params.open === true &&
+          isPluginEnabled(
+            "whiteboard",
+            useAppStore.getState().settings.disabledPlugins,
+          )
+        ) {
+          useAppStore.getState().setNavigation({ type: "whiteboard" });
+        }
+        return textResult(
+          JSON.stringify(
+            {
+              ok: true,
+              id: board.id,
+              title: board.title,
+              elementCount: built.elementCount,
+              hasPreview: Boolean(board.svg),
+              inserted,
+              createdDocument,
+              message: inserted
+                ? "自由画板已创建并嵌入当前文档。"
+                : "自由画板已创建，可在自由画板页面继续编辑。",
+            },
+            null,
+            2,
+          ),
+          { kind: "whiteboard", id: board.id },
+        );
+      },
+    ),
+    createTool(
+      "update_whiteboard",
+      "更新自由画板",
+      "修改自由画板标题或重新生成场景内容。提供 nodes/edges/elements 时会重新计算布局与预览；只改标题时保留原画面。",
+      {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "画板 ID" },
+          title: { type: "string", description: "新标题（可选）" },
+          nodes: {
+            type: "array",
+            description: "新的节点列表（可选）",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                label: { type: "string" },
+                type: {
+                  type: "string",
+                  enum: ["rectangle", "ellipse", "diamond"],
+                },
+                x: { type: "number" },
+                y: { type: "number" },
+                width: { type: "number" },
+                height: { type: "number" },
+                color: { type: "string" },
+                background: { type: "string" },
+              },
+              required: ["label"],
+              additionalProperties: false,
+            },
+          },
+          edges: {
+            type: "array",
+            description: "新的连线列表（可选）",
+            items: {
+              type: "object",
+              properties: {
+                from: { type: "string" },
+                to: { type: "string" },
+                label: { type: "string" },
+                color: { type: "string" },
+                style: {
+                  type: "string",
+                  enum: ["solid", "dashed", "dotted"],
+                },
+                arrowStart: { type: "boolean" },
+                arrowEnd: { type: "boolean" },
+              },
+              required: ["from", "to"],
+              additionalProperties: false,
+            },
+          },
+          elements: {
+            type: "array",
+            description: "新的底层画布元素骨架（可选）",
+            items: { type: "object" },
+          },
+        },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      async (params) => {
+        await useWhiteboardStore.getState().load();
+        const board = findWhiteboard(
+          useWhiteboardStore.getState().boards,
+          params,
+        );
+        if (!board) return textResult("没有找到该自由画板。", {}, true);
+        const patch: {
+          title?: string;
+          scene?: string;
+          svg?: string;
+        } = {};
+        if (typeof params.title === "string" && params.title.trim()) {
+          patch.title = params.title.trim();
+        }
+        const hasGeometry =
+          Array.isArray(params.nodes) ||
+          Array.isArray(params.edges) ||
+          Array.isArray(params.elements);
+        if (hasGeometry) {
+          const built = await buildWhiteboardScene({
+            nodes: parseWhiteboardNodes(params.nodes),
+            edges: parseWhiteboardEdges(params.edges),
+            elements: Array.isArray(params.elements)
+              ? (params.elements as unknown[])
+              : undefined,
+          });
+          patch.scene = built.scene;
+          patch.svg = built.svg;
+        }
+        if (!Object.keys(patch).length) {
+          return textResult("没有提供需要更新的字段。", {}, true);
+        }
+        const updated = await useWhiteboardStore
+          .getState()
+          .update(board.id, patch);
+        if (!updated) return textResult("更新自由画板失败。", {}, true);
+        return textResult(
+          JSON.stringify({
+            ok: true,
+            id: updated.id,
+            title: updated.title,
+            elementCount: countSceneElements(updated.scene),
+            hasPreview: Boolean(updated.svg),
+            message: "自由画板已更新。",
+          }),
+        );
+      },
+    ),
+    createTool(
+      "insert_whiteboard",
+      "将自由画板嵌入文档",
+      "把已有的自由画板作为可双击编辑的块插入当前文档；没有打开文档时会自动创建一篇。",
+      {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "画板 ID（可选）" },
+          title: { type: "string", description: "画板标题（可选）" },
+        },
+        additionalProperties: false,
+      },
+      async (params) => {
+        await useWhiteboardStore.getState().load();
+        const board = findWhiteboard(
+          useWhiteboardStore.getState().boards,
+          params,
+        );
+        if (!board) return textResult("没有找到该自由画板。", {}, true);
+        const context = await ensureActiveDocumentBridge(board.title);
+        if (!context.bridge) {
+          return textResult("无法连接到当前文档编辑器。", {}, true);
+        }
+        const result = context.bridge.insertBlock({
+          type: "whiteboard",
+          title: board.title,
+          scene: board.scene,
+          svg: board.svg,
+        });
+        if (!result.ok) return textResult(result.message, {}, true);
+        return textResult(
+          JSON.stringify({
+            ...result,
+            ok: true,
+            boardId: board.id,
+            title: board.title,
+            createdDocument: context.createdDocument,
+          }),
+        );
+      },
+    ),
+    createTool(
+      "delete_whiteboard",
+      "删除自由画板",
+      "永久删除一个自由画板。仅在用户明确要求删除时使用；已嵌入文档的预览块不会自动移除。",
+      {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "画板 ID" },
+        },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      async (params) => {
+        const id = String(params.id ?? "").trim();
+        const removed = await useWhiteboardStore.getState().remove(id);
+        if (!removed) return textResult("没有找到该自由画板。", {}, true);
+        return textResult(JSON.stringify({ ok: true, id, message: "自由画板已删除。" }));
+      },
+    ),
+    createTool(
       "insert_formula",
       "插入公式",
       "在当前文档光标处插入 LaTeX 公式块。排版对齐沿用统一公式节点属性。",
@@ -1855,7 +2696,7 @@ export function createBuiltinCapabilities(
     createTool(
       "navigate_workspace",
       "切换工作区页面",
-      "切换麻雀中的页面：首页、知识库、小记、待办、多维表格或知识图谱，也可以打开某篇文档。只能切换到当前已启用插件对应的页面。",
+      "切换麻雀中的页面：首页、知识库、小记、待办、多维表格、知识图谱、知识索引或自由画板，也可以打开某篇文档。只能切换到当前已启用插件对应的页面。",
       {
         type: "object",
         properties: {
@@ -1868,6 +2709,8 @@ export function createBuiltinCapabilities(
               "todos",
               "databases",
               "graph",
+              "wiki",
+              "whiteboard",
               "document",
             ],
           },
@@ -1895,6 +2738,10 @@ export function createBuiltinCapabilities(
                 ? { type: "databases" }
                 : target === "graph"
                   ? { type: "graph" }
+                  : target === "wiki"
+                    ? { type: "wiki" }
+                    : target === "whiteboard"
+                      ? { type: "whiteboard" }
                   : { type: "home" };
         const store = useAppStore.getState();
         if (!isNavigationAllowed(navigation, store.settings.disabledPlugins)) {

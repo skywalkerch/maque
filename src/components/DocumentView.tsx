@@ -24,6 +24,7 @@ import {
   FilePlus2,
   FileUp,
   FileText,
+  FolderOpen,
   History,
   Info,
   Link2,
@@ -59,6 +60,7 @@ import {
   exportDocumentAsMarkdown,
   importMarkdownAsDocument,
 } from "../lib/importExport";
+import { useLocalPreviewStore } from "../lib/localPreview";
 import { useAppStore } from "../store/useAppStore";
 import type { DocumentSummary } from "../types";
 import { cn } from "../lib/utils";
@@ -590,7 +592,12 @@ export function DocumentView() {
     {
       key: "import-markdown",
       icon: <FileUp size={15} />,
-      label: "导入 Markdown",
+      label: "导入文档…",
+    },
+    {
+      key: "open-local",
+      icon: <FolderOpen size={15} />,
+      label: "打开本地文档（只读预览）",
     },
     {
       key: "markdown-source",
@@ -632,6 +639,9 @@ export function DocumentView() {
         break;
       case "import-markdown":
         void importMarkdownAsDocument(doc.bookId, doc.parentId);
+        break;
+      case "open-local":
+        void useLocalPreviewStore.getState().pickAndOpen();
         break;
       case "markdown-source": {
         const snapshot = getActiveDocumentBridge()?.getSnapshot();

@@ -7,6 +7,7 @@ import {
   Database,
   FilePlus2,
   FileUp,
+  FolderOpen,
   FolderPlus,
   Network,
   Pin,
@@ -22,6 +23,7 @@ import {
   formatRelativeTime,
 } from "../lib/utils";
 import { importMarkdownAsDocument } from "../lib/importExport";
+import { useLocalPreviewStore } from "../lib/localPreview";
 import { useAppStore } from "../store/useAppStore";
 import type { DocumentSummary } from "../types";
 import { cn } from "../lib/utils";
@@ -358,7 +360,17 @@ export function LibraryView() {
                 </button>
                 <button type="button" className="button" onClick={startImport}>
                   <FileUp size={16} />
-                  导入 Markdown
+                  导入文档
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() =>
+                    void useLocalPreviewStore.getState().pickAndOpen()
+                  }
+                >
+                  <FolderOpen size={16} />
+                  打开本地文档
                 </button>
                 {graphEnabled && (
                   <button

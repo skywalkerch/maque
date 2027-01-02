@@ -118,6 +118,12 @@
 | 内容 | 内容 | 内容 |
 ```
 
+### 自由画板块
+
+在编辑器中使用 `/zyb` 或顶部插入菜单的「自由画板」，可以创建并嵌入一块手绘风格画板。保存后画板会以 SVG 预览显示在正文中，双击或点击编辑按钮可重新打开完整画布。
+
+自由画板块在 HTML、JSON 与 Markdown 中都以可逆的 `div[data-type="whiteboard-block"]` 表示，带有 `data-title`、`data-scene`（Excalidraw 场景 JSON）与 `data-svg`（SVG 预览）属性，因此 Markdown 导出再导入后仍可继续编辑。也可在侧栏「自由画板」中独立管理画板并导出 SVG。
+
 ## 块编辑能力
 
 ### 表情行

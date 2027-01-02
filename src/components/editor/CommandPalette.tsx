@@ -335,6 +335,7 @@ export function CommandPalette({
   onInsertLink,
   onInsertEmbed,
   onOpenDrawing,
+  onOpenWhiteboard,
   onAddSticker,
   onOpenAi,
   onInsertGallery,
@@ -349,6 +350,7 @@ export function CommandPalette({
   onInsertLink: () => void;
   onInsertEmbed: () => void;
   onOpenDrawing: (kind: "board" | "mindmap") => void;
+  onOpenWhiteboard: () => void;
   onAddSticker: () => void;
   onOpenAi: () => void;
   onInsertGallery: (variant: "gallery" | "album") => void;
@@ -378,6 +380,7 @@ export function CommandPalette({
   const databasesEnabled = isPluginEnabled("databases", disabledPlugins);
   const agentEnabled = isPluginEnabled("agent", disabledPlugins);
   const todosEnabled = isPluginEnabled("todos", disabledPlugins);
+  const whiteboardEnabled = isPluginEnabled("whiteboard", disabledPlugins);
   const stickersEnabled = isPluginEnabled("stickers", disabledPlugins);
 
   const commands = useMemo<CommandItem[]>(
@@ -694,6 +697,26 @@ export function CommandPalette({
         recentLabel: "画板",
         icon: <PencilRuler size={17} />,
         run: () => onOpenDrawing("board"),
+      },
+      {
+        id: "freeboard",
+        group: "画板类",
+        title: "自由画板",
+        description: "手绘风无限画布，可嵌入文档",
+        keywords: [
+          "freeboard",
+          "whiteboard",
+          "draw",
+          "sketch",
+          "画图",
+          "自由画板",
+          "zyb",
+        ],
+        slashAlias: "/zyb",
+        aliases: ["freeboard", "whiteboard", "zyb"],
+        recentLabel: "自由画板",
+        icon: <PencilRuler size={17} />,
+        run: onOpenWhiteboard,
       },
       {
         id: "mindmap",
@@ -1110,6 +1133,7 @@ export function CommandPalette({
         if (item.id === "datatable") return databasesEnabled;
         if (item.id === "todos") return todosEnabled;
         if (item.id === "sticker") return stickersEnabled;
+        if (item.id === "freeboard") return whiteboardEnabled;
         return true;
       });
     },
@@ -1126,9 +1150,11 @@ export function CommandPalette({
       onOpenAi,
       onOpenContentPicker,
       onOpenDrawing,
+      onOpenWhiteboard,
       onOpenEmojiPicker,
       stickersEnabled,
       todosEnabled,
+      whiteboardEnabled,
     ],
   );
 

@@ -38,6 +38,7 @@ import {
   PollNodeView,
 } from "./ExtraNodeViews";
 import { StickerBoardNodeView } from "../plugins/stickers/StickerBoardNodeView";
+import { WhiteboardNodeView } from "../plugins/whiteboard/WhiteboardNodeView";
 
 function encodeAttr(value: unknown) {
   return encodeURIComponent(String(value ?? ""));
@@ -385,6 +386,48 @@ export const DrawingBlock = Node.create({
         return Boolean(target.closest(".drawing-node.is-inline"));
       },
     });
+  },
+});
+
+export const WhiteboardBlock = Node.create({
+  name: "whiteboardBlock",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      scene: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-scene")),
+      },
+      svg: {
+        default: "",
+        parseHTML: (element) => decodeAttr(element.getAttribute("data-svg")),
+      },
+      title: {
+        default: "自由画板",
+        parseHTML: (element) =>
+          decodeAttr(element.getAttribute("data-title")) || "自由画板",
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="whiteboard-block"]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      "div",
+      {
+        "data-type": "whiteboard-block",
+        "data-scene": encodeAttr(node.attrs.scene),
+        "data-svg": encodeAttr(node.attrs.svg),
+        "data-title": encodeAttr(node.attrs.title || "自由画板"),
+      },
+    ];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(WhiteboardNodeView);
   },
 });
 
